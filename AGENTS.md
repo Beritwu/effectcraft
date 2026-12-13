@@ -66,6 +66,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119
 EffectCraft is an open-source, Rust-native motion-graphics and compositing app (After Effects-class) for desktop and the web (WASM).
 
 ### Layout
+- [Commercial release, membership and billing requirements](docs/business-requirements.zh-CN.md) define the pre-release commercial gates B0–B6 for this fork. Keep payments and cloud orchestration out of the native engine; do not advertise or charge for unverified entitlements.
 - Read [Native runtime and typed SDK requirements](docs/native-sdk.zh-CN.md) first for this fork's planned editing work. Use typed operations and one native transaction per EC edit plan. Code Mode and the viewer share the SDK. Keep MCP and CLI as optional adapters.
 - [Agent viewer requirements](docs/agent-viewer.zh-CN.md) describe this fork's planned lightweight engine, browser viewer and acceptance cases in Chinese.
 - [Video-domain harness and skills framework](docs/video-harness-skills.zh-CN.md) defines the proposed shared skill registry, on-demand loading, evidence, SDK execution and review loop. Research and selection of production skills are deferred; do not import or author a production skill library from this framework alone.
