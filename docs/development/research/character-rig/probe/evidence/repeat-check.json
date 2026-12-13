@@ -1,0 +1,138 @@
+[
+  {
+    "tag": "face",
+    "meshes": 17,
+    "pars": 19,
+    "clips": 19,
+    "visible": 13,
+    "textureBytes": 17825792,
+    "maxDefaultError": 0.00002615792413962481,
+    "inactive": [],
+    "clipNoMotion": [],
+    "quiet": [],
+    "repeatHash": "3758d140452951c77adba10bd459f4d53e59c7db28bff65b99df2f81a1fdc968",
+    "update": [
+      0.0606,
+      0.115
+    ],
+    "full": {
+      "256": [
+        2.4821,
+        3.6574
+      ],
+      "512": [
+        8.7499,
+        12.0614
+      ],
+      "1024": [
+        32.0237,
+        37.3287
+      ]
+    },
+    "diff": 0,
+    "maxDiff": 0,
+    "sha256": "1d6f05936b3fb124f2c3a4529df119103659458816295a1e5684b6c138de8444"
+  },
+  {
+    "tag": "face-crop",
+    "meshes": 17,
+    "pars": 19,
+    "clips": 19,
+    "visible": 13,
+    "textureBytes": 692480,
+    "maxDefaultError": 0.00002615792413962481,
+    "inactive": [],
+    "clipNoMotion": [],
+    "quiet": [],
+    "repeatHash": "ebaac9944ebba65b3b07ce88cb552031f30b33eacf8ca8dbcfd360306c77ebfc",
+    "update": [
+      0.0578,
+      0.112
+    ],
+    "full": {
+      "256": [
+        2.313,
+        3.4919
+      ],
+      "512": [
+        8.0681,
+        10.4433
+      ],
+      "1024": [
+        32.7671,
+        37.1907
+      ]
+    },
+    "diff": 3046,
+    "maxDiff": 255,
+    "sha256": "995a1a8a16f151262c0c5038b361513be689d7d2fc4f564b716bb7f305c0950e"
+  },
+  {
+    "tag": "body",
+    "meshes": 30,
+    "pars": 40,
+    "clips": 25,
+    "visible": 26,
+    "textureBytes": 31457280,
+    "maxDefaultError": 0.000017438616055187595,
+    "inactive": [],
+    "clipNoMotion": [],
+    "quiet": [],
+    "repeatHash": "a5538dff563ee8826229018dc7a854f41046d6b43370605050f9a23d850ec674",
+    "update": [
+      0.0866,
+      0.1634
+    ],
+    "full": {
+      "256": [
+        4.0937,
+        5.3229
+      ],
+      "512": [
+        13.4437,
+        15.9559
+      ],
+      "1024": [
+        52.2899,
+        61.7666
+      ]
+    },
+    "diff": 0,
+    "maxDiff": 0,
+    "sha256": "e3b4ef942ba487a01a441b5ef2ea6eabfd325c059c8b701e11c87b8288264c7d"
+  },
+  {
+    "tag": "body-crop",
+    "meshes": 30,
+    "pars": 40,
+    "clips": 25,
+    "visible": 26,
+    "textureBytes": 1154176,
+    "maxDefaultError": 0.000017438616055187595,
+    "inactive": [],
+    "clipNoMotion": [],
+    "quiet": [],
+    "repeatHash": "7492d85d148b193c17fb97c099adaf53c1da76a9060874d48144d7a4c11aa904",
+    "update": [
+      0.0827,
+      0.1663
+    ],
+    "full": {
+      "256": [
+        3.8297,
+        4.9341
+      ],
+      "512": [
+        13.7197,
+        16.0464
+      ],
+      "1024": [
+        51.3513,
+        62.6885
+      ]
+    },
+    "diff": 3216,
+    "maxDiff": 255,
+    "sha256": "85389b020878eaf2dca558d28c69e8bde3e4c1a350b96c55488d9d81d7164618"
+  }
+]

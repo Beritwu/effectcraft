@@ -35,6 +35,10 @@
 | 视频领域框架 | [D05-05](D05-harness/README.md#d05-05) | 小型自制技能能完成执行、核对、返修与恢复，不给独立合成及剪辑增加前置要求 |
 | 四档商业首发 | [D09-05](D09-release-gate/README.md#d09-05) | B0–B6 全部有实测证据。会员和计费须在公开发行前完成，云权益未通过不得先售 |
 
+## 专项研究
+
+- [分层角色动画接入研究](research/character-rig/README.md) 记录 PSD 自动绑定、角色播放、配音和时间轴缓存的方案，附[互通原型与两轮测试数据](research/character-rig/probe/README.md)。产品接入待评估。
+
 ## 需求原文
 
 - [原生运行时与 Typed SDK](../native-sdk.zh-CN.md) 定义 P0–P2 和 S01–S09。[轻量合成与 Viewer](../agent-viewer.zh-CN.md) 定义 M0–M6 和 A01–A09。

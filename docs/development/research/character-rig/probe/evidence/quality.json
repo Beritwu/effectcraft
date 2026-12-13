@@ -1,0 +1,194 @@
+[
+  {
+    "name": "face",
+    "trim": {
+      "channels": 9,
+      "aboveOne": 0,
+      "max": 1,
+      "mae": 0.0000021457672119140625
+    },
+    "mouthOverflow": [
+      [
+        [
+          0,
+          772
+        ],
+        [
+          0,
+          772
+        ]
+      ],
+      [
+        [
+          0,
+          772
+        ],
+        [
+          0,
+          772
+        ]
+      ],
+      [
+        [
+          0,
+          1575
+        ],
+        [
+          0,
+          1575
+        ]
+      ],
+      [
+        [
+          0,
+          1332
+        ],
+        [
+          0,
+          1332
+        ]
+      ]
+    ],
+    "sweep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "jump": [
+      {
+        "frame": 116,
+        "skip_physics": 780,
+        "baked": 0
+      },
+      {
+        "frame": 89,
+        "skip_physics": 2990,
+        "baked": 0
+      },
+      {
+        "frame": 72,
+        "skip_physics": 803,
+        "baked": 0
+      },
+      {
+        "frame": 55,
+        "skip_physics": 3063,
+        "baked": 0
+      },
+      {
+        "frame": 37,
+        "skip_physics": 1309,
+        "baked": 0
+      },
+      {
+        "frame": 13,
+        "skip_physics": 2067,
+        "baked": 0
+      }
+    ]
+  },
+  {
+    "name": "body",
+    "trim": {
+      "channels": 4,
+      "aboveOne": 0,
+      "max": 1,
+      "mae": 9.5367431640625e-7
+    },
+    "mouthOverflow": [
+      [
+        [
+          0,
+          466
+        ],
+        [
+          0,
+          466
+        ]
+      ],
+      [
+        [
+          0,
+          466
+        ],
+        [
+          0,
+          466
+        ]
+      ],
+      [
+        [
+          170,
+          994
+        ],
+        [
+          0,
+          824
+        ]
+      ],
+      [
+        [
+          135,
+          822
+        ],
+        [
+          0,
+          686
+        ]
+      ]
+    ],
+    "sweep": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      19,
+      48,
+      88,
+      131,
+      170
+    ],
+    "jump": [
+      {
+        "frame": 116,
+        "skip_physics": 1760,
+        "baked": 0
+      },
+      {
+        "frame": 89,
+        "skip_physics": 6765,
+        "baked": 0
+      },
+      {
+        "frame": 72,
+        "skip_physics": 2119,
+        "baked": 0
+      },
+      {
+        "frame": 55,
+        "skip_physics": 7247,
+        "baked": 0
+      },
+      {
+        "frame": 37,
+        "skip_physics": 2137,
+        "baked": 0
+      },
+      {
+        "frame": 13,
+        "skip_physics": 4559,
+        "baked": 0
+      }
+    ]
+  }
+]

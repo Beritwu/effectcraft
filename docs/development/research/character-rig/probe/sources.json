@@ -1,0 +1,639 @@
+{
+  "image2live2d/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/__init__.py",
+    "blob": "75a4a8108425677967412f8a59f60ab5d6f0fafb",
+    "bytes": 703,
+    "sha256": "eafa9e75e8724539ef1732367ae65dc2236a9eec63151e78e9c4de847884856e",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/api.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/api.py",
+    "blob": "dced0ac5328f47c227cd060f282552562fa5a44e",
+    "bytes": 4099,
+    "sha256": "9662c81f2ca96b8f17f5f5ccfa7cde732b40dfbfdada57787a7588637cdedeea",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/__init__.py",
+    "blob": "a1dad5f7fb235b4e48cf066581babfe45497c56e",
+    "bytes": 125,
+    "sha256": "17c615fcde52f4a2f583292ebe4d7e7ee8d54bef0b76232d5ef9f5f49b512e63",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/base.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/base.py",
+    "blob": "d530c40cd2019d1d1b2ab3b8ed8bcdba39d586e3",
+    "bytes": 778,
+    "sha256": "d8e5e6ab6deac541cdfcde28af03035b5ec0aa71f95c1ab069146dff6755e81d",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/__init__.py",
+    "blob": "0d90171be6c83519d9ecbf8a847266002abb18a3",
+    "bytes": 477,
+    "sha256": "933f78e07e036cda4a46df590b8c09f53102a781e936147f3ab20f46ba7c11e6",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/cdi3.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/cdi3.py",
+    "blob": "36c7ab40501975fdddb149858cd2f5c92c3c9d05",
+    "bytes": 1006,
+    "sha256": "bc68e0371a64542cc1e90b7f415c4b9fce19a4e1a58b5845ac648820aa16b77b",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/emitter.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/emitter.py",
+    "blob": "031d236736d293cc3c2b0c3cc7a5b3ab119967ec",
+    "bytes": 4279,
+    "sha256": "7929ffa4979e32f87200ec7d521747f65dc1ace19b30fc3cdc6e00872ee792ea",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/moc3.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/moc3.py",
+    "blob": "7a002f311015e3c2cf6785e8dffbaae151e67676",
+    "bytes": 2523,
+    "sha256": "31783ef9dee12208e8685b211fe6ac92c1c4dc0f12728de123b26a5003b9f9f5",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/model3.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/model3.py",
+    "blob": "33354b1cc94baf22898aaddadbebe686fe0a82f0",
+    "bytes": 1342,
+    "sha256": "db0d47a70bf1d09753252d0ed64bdf1a198d253939f692e064d413fb307c98bb",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/motion3.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/motion3.py",
+    "blob": "9953f8f6ed8931fc6ee75ed420ea662f545b3eae",
+    "bytes": 3167,
+    "sha256": "751372277e2f724fad15018174cc22d609312d7ce5a5db889e6b2cb7772d3e03",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/live2d/physics3.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/physics3.py",
+    "blob": "037e99004d8237b4da8af97e46d3e05cbabd2ba4",
+    "bytes": 8923,
+    "sha256": "41282dfe562cb4f34b22b81c703b338ddeb34a4afb5427ff00def9161d0cf42d",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/nijilive/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/nijilive/__init__.py",
+    "blob": "6ae5c1e0f0587d8623e9c192a43d071c0d131f45",
+    "bytes": 163,
+    "sha256": "32dfb3dbf4394640ae4da5ad99d8e5f4d2073523cd12d516f77db01c9c8d30cb",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/nijilive/emitter.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/nijilive/emitter.py",
+    "blob": "db556cc063a435e85c3c9a89e80d85a318bc1e0c",
+    "bytes": 1808,
+    "sha256": "6a6b9e0e2e5740ced6a8b23928e2996048a4240b8af193720691d6fc6aeaaaec",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/nijilive/inp.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/nijilive/inp.py",
+    "blob": "2247033f414c67b9aa99df2a13821623ebcc6d5f",
+    "bytes": 3987,
+    "sha256": "3475ac2b9cdf5110c97a4ca206e85e87f54fdd6a2ca3dcfd5c48621b128316df",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/backends/nijilive/puppet.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/nijilive/puppet.py",
+    "blob": "3b7f4a6a30c4623bd92b56e8f1fb7522e9a9529c",
+    "bytes": 26406,
+    "sha256": "f104f9fc8786b78dabfe7178f0919d0bbf2cffd3f33fba85c01ffc1cdf932a45",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/__init__.py",
+    "blob": "1c60d3059316386d618c0f4d722ce74f19a61590",
+    "bytes": 155,
+    "sha256": "042c27733d2081ec9225299ad9b12229712bc9896c377b05c83f9a6c53424c28",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/assemble.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/assemble.py",
+    "blob": "226cea80e8308ec58aa0fe10cd606032410037e5",
+    "bytes": 2522,
+    "sha256": "42bad7e40ca943d1e9d3a3e85fce971185704abb6f3185edf0d489b688fc1609",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/decompose/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/decompose/__init__.py",
+    "blob": "2ce36842fe50483108c20b65757cfba63031bade",
+    "bytes": 624,
+    "sha256": "1a129b68bd14ca9828e92cda5a157b2f16f8c295f86540931095270e0cabf6e1",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/decompose/denoise.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/decompose/denoise.py",
+    "blob": "157aba848423d07ae0054debb76957f6b0427081",
+    "bytes": 7807,
+    "sha256": "67d15055eb01838d312e22f7dcba5b1212eecf125555c5a4aafaed0001f4d4e3",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/decompose/sources.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/decompose/sources.py",
+    "blob": "13d875e9759576297afb34dd0d2637d32f170ee0",
+    "bytes": 23606,
+    "sha256": "3d2f62268c14b3881dfd57622573f608933dbbf6c3864b9ec3b9c5366bc04308",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/ingest/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/ingest/__init__.py",
+    "blob": "22a1c95dc677197ca2398051d7f42764a63a0d53",
+    "bytes": 314,
+    "sha256": "cf3f4fc9079a9316a5d0c124bb50882def4fc3223f3ce0385aea70500bcb3ebb",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/ingest/load.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/ingest/load.py",
+    "blob": "455121084d0b3d6fe863601ee0e7fe96c04698b4",
+    "bytes": 2297,
+    "sha256": "9158a55347ff1673f03bbddbdb3bc8fd391a9f5af7199bb819e6d487b7edf145",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/landmark/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/landmark/__init__.py",
+    "blob": "e5dc01c178b118084e8df11866e1094964241cba",
+    "bytes": 1044,
+    "sha256": "331ef4ff3e450d40e3c6e65b4c7d7aa76a9b94d3923dd0bf093650d414ad05d2",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/landmark/extract.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/landmark/extract.py",
+    "blob": "f19a87e6614197d0590370ce1bc9587e68be52c9",
+    "bytes": 20157,
+    "sha256": "bbb5b1127c789e1b6a7bd32c2e5d3fff310caeab6e69fff57fa2e6a9ea5d6547",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/mesh/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/mesh/__init__.py",
+    "blob": "36b676b3f65f81b03ddfd15ad68a9d919b602701",
+    "bytes": 598,
+    "sha256": "b6dfc9d4e20910d4b2ce696f936143f52b5fa6672e7bc14a76c99aa35e023bd9",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/mesh/build.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/mesh/build.py",
+    "blob": "cd2ae0f273f9afba8f8ceb4658c8ebee89056701",
+    "bytes": 10939,
+    "sha256": "8b0e64eb0d941acf09a24802ddc5f6797f844bb8fb8d3e491c98a5a2d11888d0",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/motion/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/motion/__init__.py",
+    "blob": "87cc2662165b053647ea228ea25f5c71f6d8ce77",
+    "bytes": 2233,
+    "sha256": "f74c5fcf5e29100580467c8a64caecc6cccf951f521d6d2106cf67a4148c587e",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/motion/coverage.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/motion/coverage.py",
+    "blob": "c10fe1e6bd0ee903885004e797b61477c7a3d594",
+    "bytes": 4976,
+    "sha256": "df065454ace8ee68a42e0fdc661f2eabf240d33d38e6192f861be2436eb42a0e",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/motion/drive.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/motion/drive.py",
+    "blob": "4f74ba9eff852d47db70ff46264dc74ef8204ab9",
+    "bytes": 25393,
+    "sha256": "e07c1bc27c481c1c9cfd23cda246668361d44dc0fd5c5ffb0c5243808d670dc0",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/motion/expressions.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/motion/expressions.py",
+    "blob": "9e79b2c4e3ce9084fdca3346762830478974c0a6",
+    "bytes": 5122,
+    "sha256": "637e1f3fdc14c6fcfc27af532f7dd277c26b0f9f1e8a2874d2af9c8e84475ffb",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/motion/idle.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/motion/idle.py",
+    "blob": "c03672d6afbaff9e5bd3a296aecc18d50422c137",
+    "bytes": 10008,
+    "sha256": "7aad919a0f203878ffeafabef6d0feab4536d15d48e39397b2a011ec3a48bafc",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/physics/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/physics/__init__.py",
+    "blob": "e7b4ba5623bf62f0b9e97fa0b76358892bde435a",
+    "bytes": 290,
+    "sha256": "50630a32eec8aa5442a38b20e9a14b621e50890ac509f6c1ddb2e9405b028f8a",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/physics/generate.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/physics/generate.py",
+    "blob": "999fca915d1b3398a773805f56098b724030d1bd",
+    "bytes": 7896,
+    "sha256": "087dffb27e235b03a5de38dbabfda63ce30b3fe9be6a53e86b3a43163e003e1a",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/preprocess/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/preprocess/__init__.py",
+    "blob": "817deccf2125c06d26129d74e26bcc6763c93158",
+    "bytes": 269,
+    "sha256": "260da328b50700e4d1d483920ce3db4ff883eef777328d1f06943f11bdcc9464",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/preprocess/prepare.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/preprocess/prepare.py",
+    "blob": "22bd197a8a615887bb66ae4d5bc48c893e1a4c72",
+    "bytes": 2467,
+    "sha256": "d19b88354175d8fe37fd9b1720066661f4208307400c9b85c4c6e474ae899658",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/qa/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/qa/__init__.py",
+    "blob": "982843be9b5d7e6b9d3f0a40e631681f42c8df7d",
+    "bytes": 727,
+    "sha256": "e596ae5f5e32e07e5e545fe6498fcdbe3512eb4a6cb26ca08f6262bfdbd41114",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/qa/capability.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/qa/capability.py",
+    "blob": "4348888e5a6ab99a7092ffca52b49696686aa73b",
+    "bytes": 7553,
+    "sha256": "4862ee23b9185507c3010189d89367414386d0e20282fe9edb17ff7e7f0979e9",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/qa/harness.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/qa/harness.py",
+    "blob": "d24ec981d107ade1aaf79644dadab39fb7417866",
+    "bytes": 22448,
+    "sha256": "19d345d8cebe188276ba3e9f701690d110b5090e48ad40837403021bfcd494e2",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/rig/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/rig/__init__.py",
+    "blob": "ae134be31a036e9979d83c4b0292fffe33651095",
+    "bytes": 446,
+    "sha256": "1b50a6538b622aa3c85cc424101ddaa4d4a89e932ae0f2f691e0ad1e2f846482",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/rig/author.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/rig/author.py",
+    "blob": "6976df3e846ca29d34faca3839edeffeb4bdce95",
+    "bytes": 83026,
+    "sha256": "7a4009eec6483a9c31586f10a04e8c8651aad59493aefe437243b87ed0a60b6b",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/rig/head_rigidity.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/rig/head_rigidity.py",
+    "blob": "97423bfc6e5b846a665e06a89ff49b3c0a165d1d",
+    "bytes": 4174,
+    "sha256": "5bfaf4e121b57884afd920f1edb7649be613071f63127aa98ff33876d7685392",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/__init__.py",
+    "blob": "2c301537f9ecf9f756d5a915ad6f3f7ad3d95c0f",
+    "bytes": 2828,
+    "sha256": "2514c3fcecb1855faf1e8188871dfdad0f61d40b9dc30c729d68581629537838",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/appendages.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/appendages.py",
+    "blob": "3ee6ba75534e5e0ad1c88717e3bc1630bb177c27",
+    "bytes": 7953,
+    "sha256": "47702859b7f19110bda27b046d4d939fdd96aeeba207e0ddd2954c2dc7c45018",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/calibrate.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/calibrate.py",
+    "blob": "84dc46bcaecc18e4f57e993c974f37b179883189",
+    "bytes": 7411,
+    "sha256": "edd3274eb5729a5c690c7b9284b602f862a303880468508eb47c35046825dcdf",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/dynamics.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/dynamics.py",
+    "blob": "efdd473a1d39c68e20d6bfa9d3b96339e5673864",
+    "bytes": 25421,
+    "sha256": "f4c84e8ab1776faae26019b8ea11ebfa9b5ba6649af3f7b7a54eb95cd5edcc0d",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/graph.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/graph.py",
+    "blob": "b8e8e156363ecf4cfa0271795ca645d04fd1041c",
+    "bytes": 11940,
+    "sha256": "3392b21ca610066ab4775c4347efe82568725f33408e4d32d3c058bc4afb2f30",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/limbs.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/limbs.py",
+    "blob": "8ad5a64f45a155a18ea27bd6078d4e6834c949ed",
+    "bytes": 32951,
+    "sha256": "5f43b31f415111915c4fd4a2326224e2f76e2edfafa03b4efbd744b6adde879b",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/skirt.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/skirt.py",
+    "blob": "7d0df8afd0276e0eaac0d8a711ce13d8980fa3bb",
+    "bytes": 15253,
+    "sha256": "353b879e94caab7f0ec5a30d9e1162a89a8e8f4dd9d7183977ba35ef42ecf4ec",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/strands.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/strands.py",
+    "blob": "61186903cb0ed9997cb4a5f1d1b0ea5eaa141b69",
+    "bytes": 18812,
+    "sha256": "a909b8061be86fd23c438aa0722d4ee3951e482795441d2b9be8e77857c87fb3",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/structure/zorder.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/structure/zorder.py",
+    "blob": "5a047687a6e570bf4634545da8721406467b4aba",
+    "bytes": 7290,
+    "sha256": "01f03b4451b544f50e500e61eca57a28c6ec7c77382a6ee67b44164adf8d76ee",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/synth/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/synth/__init__.py",
+    "blob": "c589bffd708fd43f8b52310ce05f32c2b5c153f0",
+    "bytes": 519,
+    "sha256": "6647081762a06a441d38cb7d6d432d8e943b974f78ff6fc7e32c3ab920fd854a",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/synth/blush.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/synth/blush.py",
+    "blob": "f495d8089824a8a918f8dd5ddc503fe1a8b5f43e",
+    "bytes": 7017,
+    "sha256": "6698394f319e625900aa34bfdf31549ac938f17e8829b4d644ffc2a86721f7a9",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/synth/eye.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/synth/eye.py",
+    "blob": "32d5a49ecd52f8dbd879601323aa40aa2f205981",
+    "bytes": 7452,
+    "sha256": "9b649c7dac03e5ace274bdd4ee405f4d57ab5c8c311a37ef7d7b972c3f70bf23",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/synth/mouth.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/synth/mouth.py",
+    "blob": "7bfcf5674c944431223d005832304f24cc8a0212",
+    "bytes": 14088,
+    "sha256": "4e5ab34650a4bb7b04dce04594cddb9beecd36dd527f16c8e08b2ed0d5d81776",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/core/types.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/core/types.py",
+    "blob": "143d3c18c2052697f67f19cb82dd80337b451259",
+    "bytes": 1478,
+    "sha256": "1a6e1aea1e466f5a0bdab5b778745c3508d921d66fded3b800bb3d4d968841f6",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/gpu.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/gpu.py",
+    "blob": "107962dae22865ecb6fb00d54ba339db2e9e5cc5",
+    "bytes": 5165,
+    "sha256": "f992e54b39cc9b2939cb0e689164b13ac98aae708cc7b7fb3ca375ee0c812640",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/irr/__init__.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/irr/__init__.py",
+    "blob": "f1282366d219c5508e74a913c23209b1e95cc2aa",
+    "bytes": 806,
+    "sha256": "1eae2d1873be94c9de6eb9eac588d9bb89092fea1d253858a7f2dde0a42eeaff",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/irr/example.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/irr/example.py",
+    "blob": "8f650a6396f6c6c162c7bd1ba9d44742b9c9ebcf",
+    "bytes": 2320,
+    "sha256": "dbda325edcb498f00bc5ad6071303c42ec854fbcf3053db82579b3cb2f2d2f04",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/irr/params.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/irr/params.py",
+    "blob": "a6930fd963369706cd930eaea1fba083007a29ec",
+    "bytes": 5707,
+    "sha256": "50686c5a60977ffcd2cb0b3ea33e55b76f0873296dada00d6fb0312395cd6937",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/irr/schema.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/irr/schema.py",
+    "blob": "74c9d15da5cf36201422f3b21c66901e6166effd",
+    "bytes": 15768,
+    "sha256": "97356758f404a6a1bf86efda1282039c01df987be4332cc8be4575d97659ff83",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/irr/validate.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/irr/validate.py",
+    "blob": "25d365bb97725afdb939e371e586a2bf11e002ba",
+    "bytes": 3366,
+    "sha256": "5941e63eaee32c5899e555b32c82324c9ff89ef6e698ddf09abcf9f7ee663cc4",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/pipeline.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/pipeline.py",
+    "blob": "416b72af7c19bceefa2c6633a80ed5a826694ab1",
+    "bytes": 7656,
+    "sha256": "1bbfbefa846f8479229236bb5b031d2e53c192d53913e9dfcc3961ab9b87a5c8",
+    "license": "Apache-2.0"
+  },
+  "image2live2d/samples.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/samples.py",
+    "blob": "cdb560e033244ab3e16f8fca22c1f4b942e93366",
+    "bytes": 6110,
+    "sha256": "d2dd1a41e993b0660ad57c39ad27487fdf26ece3218ae369b86fa49418ef9264",
+    "license": "Apache-2.0"
+  },
+  "rigby/src/core/animation.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/animation.js",
+    "blob": "271f9181e0c27e5c7cc9cc130e0fc90f06642539",
+    "bytes": 7122,
+    "sha256": "f988558f308b441e8f38b9a798ece6c1982310230c564ddc171fff91377c2748",
+    "license": "MIT"
+  },
+  "rigby/src/core/atlas.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/atlas.js",
+    "blob": "8a5aae3778fe2ddc28e101f6fb2043658f0a1034",
+    "bytes": 12284,
+    "sha256": "c3cf77a7c37a3546dc2fe04580fabe1bcd708ba7af8176b5910bcfa6440f0304",
+    "license": "MIT"
+  },
+  "rigby/src/core/autorig.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/autorig.js",
+    "blob": "e050811d4b1ca5117e80ec7d884527ce5fd6287e",
+    "bytes": 25208,
+    "sha256": "b54345bd5c6b8550541c0f9d4c36ba659bd724f47c86d4214f1ea03eadc48522",
+    "license": "MIT"
+  },
+  "rigby/src/core/bodyparts.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/bodyparts.js",
+    "blob": "38fa6b2bea3c872340287f00d63d34bda14b3af0",
+    "bytes": 4873,
+    "sha256": "3d7ff96039ea77ee25526fb8bbde8662c95bff42af19f561294e0063ed2ae6b6",
+    "license": "MIT"
+  },
+  "rigby/src/core/constraintdata.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/constraintdata.js",
+    "blob": "c3dcc36114507f2d0a8567239853aa29b8928ee3",
+    "bytes": 7812,
+    "sha256": "f28aa4a8a4db456ea55fd6151ce2babee6d697f1d6b6e1c39f13ddca5bcc433d",
+    "license": "MIT"
+  },
+  "rigby/src/core/constraints.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/constraints.js",
+    "blob": "070b3a29fc9b087bd22e8ac9c4af2a1cf3f5dc18",
+    "bytes": 29251,
+    "sha256": "b4ae3bacb6c8c58e65cc1daad171aadd41e24136fe419d3f59501d6c70141976",
+    "license": "MIT"
+  },
+  "rigby/src/core/curve.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/curve.js",
+    "blob": "a9a9eba9a602bbc4ef3f1589648082b037decad8",
+    "bytes": 3468,
+    "sha256": "031654025e87b8368014192b37f9d3b64f5907401fb3052634fc417a8aeb31d4",
+    "license": "MIT"
+  },
+  "rigby/src/core/filmfx.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/filmfx.js",
+    "blob": "5dec9b89595babac227ae77ea9c0702b75329e61",
+    "bytes": 16451,
+    "sha256": "71626708f1ad1602c3c090c5963ef1a982e5956018a6d7b356f79229b54102cf",
+    "license": "MIT"
+  },
+  "rigby/src/core/machinedata.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/machinedata.js",
+    "blob": "d1b506463abf1b7497dea72cd85ca193497eef23",
+    "bytes": 21346,
+    "sha256": "6a3db8d7c786dce9c156c86c265368cc39cdbfc31bfad9875ce2fb3295b6e92f",
+    "license": "MIT"
+  },
+  "rigby/src/core/machinerefs.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/machinerefs.js",
+    "blob": "b0512b5742f3059a03d6ccf2d254f78987c72009",
+    "bytes": 3304,
+    "sha256": "c9224d927b803f29ddd2d4825801f30083224759137a1d06adeaeaca628b6fbe",
+    "license": "MIT"
+  },
+  "rigby/src/core/math.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/math.js",
+    "blob": "478f90873881177890f96fb36eaad84fc3a85d8b",
+    "bytes": 5755,
+    "sha256": "3a9efca8f603c311534ad221fc0b8c70edec998b56a5c277d775c1e59c3d4c75",
+    "license": "MIT"
+  },
+  "rigby/src/core/meshgeom.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/meshgeom.js",
+    "blob": "d7c908b5eb7c1d040bfd89a30dd5e12319ccbca6",
+    "bytes": 22453,
+    "sha256": "3a6dc27314ee4aa768daa9b585c9f49fb8428e73fc63038eeaed2eba697b373c",
+    "license": "MIT"
+  },
+  "rigby/src/core/model.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/model.js",
+    "blob": "97b9e1bc2790b62ac588e46b865c7e7024d747bf",
+    "bytes": 42885,
+    "sha256": "535ebeb88c5489d392f14ec14c11ff751e5fcc01d72b9d75eb291fed4efb4d3e",
+    "license": "MIT"
+  },
+  "rigby/src/core/pose.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/pose.js",
+    "blob": "6b098013a19e02ec0f1dbedea2de1abe89b234a7",
+    "bytes": 30300,
+    "sha256": "ece3bae0b9181784879a1c67074033e615eae9239bc2d64088e1d326660829d7",
+    "license": "MIT"
+  },
+  "rigby/src/core/poses.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/poses.js",
+    "blob": "39ed5bcc65c914c7bf162f1fc51dabf6cefa4645",
+    "bytes": 5019,
+    "sha256": "c421a099c0ebd9883b9537e2b70ddf568df1d288afaa8164523bdc491fdbb6f6",
+    "license": "MIT"
+  },
+  "rigby/src/core/retarget.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/retarget.js",
+    "blob": "7254c3d16b46d546062ea4cddd89bb50b99e592e",
+    "bytes": 9859,
+    "sha256": "e88aca2407979eaa8f5bf30f2a8f6846e1317e0be17af96278d9edd1ea2486a8",
+    "license": "MIT"
+  },
+  "rigby/src/core/scene.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/scene.js",
+    "blob": "3fb92a4e40aae54a831f969df59299f7fc2f9070",
+    "bytes": 17501,
+    "sha256": "64e8de1a8f979859bc48db5baacd18c66a130550aab87e15a5a938e9cdb2df7a",
+    "license": "MIT"
+  },
+  "rigby/src/core/sequence.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/src/core/sequence.js",
+    "blob": "3f6f93aa5620e151d37eeb3cf026c64e1813e51a",
+    "bytes": 2919,
+    "sha256": "47e6b675826ffc7dcce3a09e6dfebba3abf0534068bab879c7dcee58633a796b",
+    "license": "MIT"
+  },
+  "rigby/test/autorig.test.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/test/autorig.test.js",
+    "blob": "60209d1ba32f856ea7d3bd5a191bb8f872bdfe00",
+    "bytes": 13271,
+    "sha256": "0f5c2002ba27272cafb12b5b589ffda215b7d9b94fe35171cb734f4b2277393b",
+    "license": "MIT"
+  },
+  "rigby/test/fixtures/figure.js": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/test/fixtures/figure.js",
+    "blob": "a20bd2baf716e287a194c63a0b69abc915c80097",
+    "bytes": 1572,
+    "sha256": "a98d569da15d54b6dc2501e400e4624997b50d1c022ab414585ff6fc97b2b76a",
+    "license": "MIT"
+  },
+  "run.wasm": {
+    "url": "https://raw.githubusercontent.com/tsunehimatoi/psd2live/778cd0fe8a74cc7221cecfd83a46a4f5a469f680/targets/web/src/main/resources/io/github/psd2live/targets/web/p2l_runtime.wasm",
+    "blob": "d36e0bcf4648dd95105223fbd5dceffb86888402",
+    "bytes": 633116,
+    "sha256": "6f29c627ab706b0c4215835af74b053d377e60c6867af73b08473093c79aae66",
+    "license": "MIT"
+  },
+  "iki.psd": {
+    "url": "https://raw.githubusercontent.com/zeikar/iki/dc8208a0c1109aaac87a642604fd8993348b1344/examples/editor/fixtures/sample-psd/sample.psd",
+    "blob": "f8fb7238f8082864a9a7923f55a97f14b9da5e99",
+    "bytes": 12436,
+    "sha256": "252c5cf13f79f68de342df9bb7728889bc7f141ab8dcf7006bed7031dba7d2e5",
+    "license": "MIT"
+  },
+  "image2live2d/LICENSE": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/LICENSE",
+    "blob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+    "bytes": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "license": "Apache-2.0"
+  },
+  "rigby/LICENSE-MIT": {
+    "url": "https://raw.githubusercontent.com/jaisurya-dev-art/rigby2d/20b1f6e132a21c352403b4cb1f9e87f5c8960fd6/LICENSE-MIT",
+    "blob": "a5ca375450f9859d12e9cf4e0a0661686f6918ad",
+    "bytes": 1073,
+    "sha256": "2c3f5813600926e1aa318a3b90f7efdbbcd6f45f9092647c86c1f367ab034bc6",
+    "license": "MIT"
+  },
+  "licenses/psd2live-web": {
+    "url": "https://raw.githubusercontent.com/tsunehimatoi/psd2live/778cd0fe8a74cc7221cecfd83a46a4f5a469f680/targets/web/LICENSE",
+    "blob": "3f4f7b6ade3cabc45d3136b1c19c07a6e904e850",
+    "bytes": 1078,
+    "sha256": "bc65d1471b842ca48a29ac662e8849ba76b56b79fc0a0f120b921ceca4689d14",
+    "license": "MIT"
+  },
+  "licenses/psd2live-runtime": {
+    "url": "https://raw.githubusercontent.com/tsunehimatoi/psd2live/778cd0fe8a74cc7221cecfd83a46a4f5a469f680/runtime/LICENSE",
+    "blob": "3f4f7b6ade3cabc45d3136b1c19c07a6e904e850",
+    "bytes": 1078,
+    "sha256": "bc65d1471b842ca48a29ac662e8849ba76b56b79fc0a0f120b921ceca4689d14",
+    "license": "MIT"
+  },
+  "licenses/iki": {
+    "url": "https://raw.githubusercontent.com/zeikar/iki/dc8208a0c1109aaac87a642604fd8993348b1344/LICENSE",
+    "blob": "bd20dd72940aae02d254ab105460e466d4d9c907",
+    "bytes": 1063,
+    "sha256": "37aa85d1101b357d8140be03cccc00db752bb5e07f4f651194d30bae2ca423f0",
+    "license": "MIT"
+  },
+  "image2live2d/backends/live2d/mapping.py": {
+    "url": "https://raw.githubusercontent.com/Wzhang3912/image2live2d/714e7cc9191f1ef6c9a1732c80e8b566ec127d6b/src/image2live2d/backends/live2d/mapping.py",
+    "blob": "4c373105823fe6da361262aae1b31357c601e0bd",
+    "bytes": 3964,
+    "sha256": "17c1e5f08f506101cb32474773b0d9a1d31d99d4978f30221eea94e8d8d82814",
+    "license": "Apache-2.0"
+  }
+}
