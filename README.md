@@ -14,6 +14,8 @@
 
 <h1 align="center">EffectCraft</h1>
 
+> **Beritwu fork** · [轻量合成引擎与交互式预览器开发需求](docs/agent-viewer.zh-CN.md) · Planned work for browser preview, precise selection and agent-assisted edits.
+
 <p align="center">
   <b>Motion graphics and visual effects; an open-source, professional motion graphics and visual effects studio, built in pure Rust.</b>
 </p>
