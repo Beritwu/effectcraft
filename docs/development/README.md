@@ -44,6 +44,7 @@
 - [原生运行时与 Typed SDK](../native-sdk.zh-CN.md) 定义 P0–P2 和 S01–S09。[轻量合成与 Viewer](../agent-viewer.zh-CN.md) 定义 M0–M6 和 A01–A09。
 - [FilmCraft 联动](../filmcraft-editing.zh-CN.md) 定义 C0–C6 和 T01–T15。[四组测试向量](../filmcraft-cases.v1.json) 提供预期输入输出。
 - [视频创作 Harness 与 Skills](../video-harness-skills.zh-CN.md) 定义 H0–H3 与后续研究顺序。[AI 镜头修复](../ai-shot-repair.zh-CN.md) 记录可行性和实验方案。
+- [二维图层的立体光影与材质](../advanced-3d-look.zh-CN.md) 定义独立扩展 V3D-01–06。先用现有灯光与可编辑材质制作片头，再验证环境反射、平面浮雕和可选离线材质包。附[源码核查](research/advanced-3d/README.md)与[验收镜头](research/advanced-3d/acceptance.md)。
 - [商业发行需求](../business-requirements.zh-CN.md) 定义 B0–B6。海外月费为 USD 0 / 8 / 25 / 100，Free 每权益月 10 条成功本地成片。正常云 MCP 不另收费，平台算力独立计量，赠送点数、存储和并发仍待实测确认。
 
 新增或变更需求时，先更新相应原文，再同步任务包、直接前置与验收索引。沿用已有节点号，新增节点顺延。上游产品状态与本分支规划分开查阅，现有代码分层和测试方法见[架构说明](../architecture.md)与[测试说明](../testing.md)。

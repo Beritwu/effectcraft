@@ -76,6 +76,18 @@ S、A、T 共 33 个用例。下表给出取证位置，完整输入和通过条
 | B5 | [D09-01](D09-release-gate/README.md#d09-01)、[D09-02](D09-release-gate/README.md#d09-02)、[D09-03](D09-release-gate/README.md#d09-03) | 能力、性能与真实满额成本复核后冻结可售权益 |
 | B6 | [D09-04](D09-release-gate/README.md#d09-04)、[D09-05](D09-release-gate/README.md#d09-05) | 目标地区合规与运维证据齐全，四档全流程可核验 |
 
+<a name="v3d"></a>
+
+## 立体光影专项验收
+
+[专项需求](../advanced-3d-look.zh-CN.md)的 V01–V12 单列，均待实测，不计入 S、A、T 或发行门禁。按[镜头 A、B](research/advanced-3d/acceptance.md#shots)逐项只改一个变量，保留对照工程、原始帧与解码结果。
+
+| 专项用例 | 交付节点 | 核验重点 |
+| --- | --- | --- |
+| [V01–V04](research/advanced-3d/acceptance.md#cases) | V3D-01、02 | 旧工程、环境源、投影、逐层材质与透明回片 |
+| [V05–V08](research/advanced-3d/acceptance.md#cases) | V3D-03、04、05 | 镜面预滤、缓存失效、法线方向、贴图缺通道与异常输入 |
+| [V09–V12](research/advanced-3d/acceptance.md#cases) | V3D-06 随各项验收 | 精确返修、乱序和分片、CPU/GPU 一致性、性能与盲评 |
+
 ## 交付记录
 
 每条结论附节点和用例号、提交号、平台与构建特性、输入来源、复现命令、期望与实测、证据位置和已知限制。结果分为未测、实测通过、实测失败和当前不支持。预期应拒绝的用例需同时证明拒绝理由正确且无越权副作用。涉及联动时记录两仓版本，涉及商业服务时只附脱敏回执。代码检查按[仓库测试说明](../testing.md)执行。
