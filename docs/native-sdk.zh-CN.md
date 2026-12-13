@@ -4,6 +4,8 @@
 
 适用于本 fork 的[轻量合成与预览器](agent-viewer.zh-CN.md)和[可选剪辑联动](filmcraft-editing.zh-CN.md)。源码核查基线为 [48cdc228](https://github.com/Beritwu/effectcraft/tree/48cdc228f32318b9ea3ddf28a16a6b34fe1fcee8)。本文定义新调用路径和优先级。操作类型、方法及计数器均为拟议接口。
 
+上层创作规划、感知、技能管理和审片见 [视频创作领域 Harness 与 Skills 基础框架](video-harness-skills.zh-CN.md)。领域技能通过 SDK 生成计划，不改变本文的执行、权限与事务契约；正式技能库另行调查。
+
 ## 1. 唯一执行路径
 
 **Typed SDK 是主要编程入口，Rust 运行时负责执行。** Agent 可用 Code Mode 写组合逻辑，SDK 将意图编成有类型的操作计划。运行时校验整份计划，调用原生函数，返回可核对的差异和版本。Viewer、MCP、CLI 接入同一服务。关闭所有兼容入口也必须能完成创建、查询、预演、编辑、撤销、渲染和保存。

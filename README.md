@@ -14,7 +14,7 @@
 
 <h1 align="center">EffectCraft</h1>
 
-> **Beritwu fork** · [原生 Rust 运行时与强类型 SDK](docs/native-sdk.zh-CN.md) · [轻量合成引擎与交互式预览器开发需求](docs/agent-viewer.zh-CN.md) · [可选 FilmCraft 剪辑联动需求](docs/filmcraft-editing.zh-CN.md) · Planned SDK, viewer and optional editing integration.
+> **Beritwu fork** · [原生 Rust 运行时与强类型 SDK](docs/native-sdk.zh-CN.md) · [轻量合成引擎与交互式预览器开发需求](docs/agent-viewer.zh-CN.md) · [可选 FilmCraft 剪辑联动需求](docs/filmcraft-editing.zh-CN.md) · [视频创作 Harness 与 Skills 基础框架](docs/video-harness-skills.zh-CN.md) · Planned SDK, viewer, optional editing integration and domain harness.
 
 <p align="center">
   <b>Motion graphics and visual effects; an open-source, professional motion graphics and visual effects studio, built in pure Rust.</b>
