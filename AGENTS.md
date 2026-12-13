@@ -67,6 +67,7 @@ EffectCraft is an open-source, Rust-native motion-graphics and compositing app (
 
 ### Layout
 - [Agent viewer requirements](docs/agent-viewer.zh-CN.md) describe this fork's planned lightweight engine, browser viewer and acceptance cases in Chinese.
+- [FilmCraft editing requirements](docs/filmcraft-editing.zh-CN.md) and [test vectors](docs/filmcraft-cases.v1.json) cover the optional timeline integration. Keep the standalone viewer usable without the FilmCraft worker.
 - Layers, checked by `cargo xtask layers`: nothing below L5 depends on egui, eframe, winit, rfd or cpal; L0-L4 build for wasm32. Details: [`docs/architecture.md`](docs/architecture.md).
 - Time is `effectcraft_time::Tick` (254 016 000 000 per second); keyframe times are layer time.
 - Everything animatable is a `Property` in the layer's `PropGroup` tree, addressed by path (`transform/position`, `effects/#1/blurriness`, `@uid`).

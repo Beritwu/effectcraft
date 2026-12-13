@@ -1,0 +1,69 @@
+{
+  "schema": "filmcraft-editing-cases/v1",
+  "kind": "requirements-only",
+  "filmcraftRevision": "e7345f6e04a9bb921c2613a6aa92d162edf39b3b",
+  "ticksPerSecond": "254016000000",
+  "ranges": "zero-based, end exclusive",
+  "cases": [
+    {
+      "id": "same-media-overlay",
+      "tests": ["T02", "T03", "T04", "T05", "T06"],
+      "fps": [30, 1],
+      "sourceFps": [30, 1],
+      "tickPerFrame": "8467200000",
+      "size": [1920, 1080],
+      "sequenceFrames": 240,
+      "clips": [
+        {"role":"A", "media":"source", "range":[0,90], "sourceIn":30},
+        {"role":"B", "media":"source", "range":[90,210], "sourceIn":30},
+        {"role":"C", "media":"tail", "range":[210,240], "sourceIn":0}
+      ],
+      "sourceFrames": 240,
+      "audio": {"sampleRate":48000, "tracks":["linked-dialogue","independent-music"], "expectedSamplesPerChannel":384000},
+      "overlay": {
+        "bindTo":"B", "handles":[12,12], "compFrameCount":144,
+        "guideSourceRange":[18,162], "sequenceRange":[90,210], "masterIn":12,
+        "placementTicks":{"time":"762048000000", "sourceIn":"101606400000", "duration":"1016064000000"},
+        "visibleVideoPlacements":1, "addedAudioPlacements":0
+      },
+      "change": {"selectedAt":126, "target":"B.halo.right.scaleXY", "sequenceRange":[120,180], "sourceRange":[60,120], "compRange":[42,102], "factor":1.2, "changedFrames":60},
+      "probes": [
+        {"seq":36,  "clip":"A", "source":66,  "comp":null, "edited":false},
+        {"seq":89,  "clip":"A", "source":119, "comp":null, "edited":false},
+        {"seq":90,  "clip":"B", "source":30,  "comp":12,   "edited":false},
+        {"seq":119, "clip":"B", "source":59,  "comp":41,   "edited":false},
+        {"seq":120, "clip":"B", "source":60,  "comp":42,   "edited":true},
+        {"seq":126, "clip":"B", "source":66,  "comp":48,   "edited":true},
+        {"seq":179, "clip":"B", "source":119, "comp":101,  "edited":true},
+        {"seq":180, "clip":"B", "source":120, "comp":102,  "edited":false},
+        {"seq":209, "clip":"B", "source":149, "comp":131,  "edited":false},
+        {"seq":210, "clip":"C", "source":0,   "comp":null, "edited":false}
+      ]
+    },
+    {
+      "id":"reverse-2x", "tests":["T10"], "fps":[30,1], "sourceFps":[30,1],
+      "range":[120,180], "sourceIn":30, "speedPercent":200, "reverse":true,
+      "interpolation":"frameSampling",
+      "probes":[
+        {"seq":120, "rawSourceTick":"1270079999999", "decodedSourceFrame":149},
+        {"seq":179, "rawSourceTick":"270950399999", "decodedSourceFrame":31},
+        {"seq":180, "rawSourceTick":null, "decodedSourceFrame":null}
+      ]
+    },
+    {
+      "id":"hold-filters", "tests":["T10"], "fps":[30,1], "sourceFps":[30,1],
+      "range":[120,180], "sourceIn":30, "speedPercent":200, "reverse":false,
+      "holdSourceFrame":45,
+      "probes":[
+        {"seq":130, "holdFilters":false, "picture":45, "effect":50},
+        {"seq":130, "holdFilters":true,  "picture":45, "effect":45}
+      ]
+    },
+    {
+      "id":"mixed-rates", "tests":["T10"], "fps":[30000,1001], "sourceFps":[24,1],
+      "sourceInFrame":24, "sequenceStartFrame":30, "durationSequenceFrames":60,
+      "expected":{"time":"254270016000","sourceIn":"254016000000","duration":"508540032000","end":"762810048000"},
+      "largeFrame":1200000, "largeFrameTick":"10170800640000000"
+    }
+  ]
+}
