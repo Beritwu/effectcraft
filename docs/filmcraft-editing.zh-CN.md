@@ -1,8 +1,10 @@
 # FilmCraft 剪辑与 EffectCraft 合成联动需求
 
-**Beritwu/effectcraft · 2026-12-14 · v0.1 · 设计待实现**
+**Beritwu/effectcraft · 2026-12-14 · v0.2 · 设计待实现**
 
 关联 [轻量预览器主需求](agent-viewer.zh-CN.md) 和 [逐帧验收数据](filmcraft-cases.v1.json)。本次核查基于 [EffectCraft 0.26.0](https://github.com/Beritwu/effectcraft/tree/30b735c0f3862a756d910fad82c5e784ee2aa25e)（下称 EC）及其 [Cargo.toml](../Cargo.toml) 锁定的 [FilmCraft 0.20.1](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/Cargo.toml)（下称 FC）。下文路径和原生命令针对该版本。联合会话、绑定、撤销、错误码和验收结果均为开发目标，尚未做双引擎联调。
+
+**调用架构**遵循 [原生 Rust 运行时与强类型 SDK](native-sdk.zh-CN.md)。EC 与 FC 共享计划和回执语义。协调器一次提交一个联动意图，FC 工作进程在本地执行类型化子计划。以下原生命令名和 JSON 样例用于定位原实现、说明参数含义和建立行为对照。正式路径不依赖 MCP、CLI 或通用命令批处理。
 
 ## 1. 先交付一条能剪、能改、能出片的流程
 
@@ -19,15 +21,17 @@
 | --- | --- |
 | EC [时间线转换](../crates/interchange/src/lib.rs)、[导入映射](../crates/interchange/src/import.rs)、[导出映射](../crates/interchange/src/export.rs) | EC 已锁定 FC 的 `codecs/media/frame/color/time/interchange/project/geom` 八个库，尚未引入 `filmcraft-edit/engine/render`。`file.importTimeline` 可把序列转合成。导入不保留效果蒙版，某些变速关键帧退化为平均速度。导出通常每层一轨，不能据此恢复原剪点和绑定。XML、OTIO 只用于交换、排查或迁移，保留丢失报告。 |
 | EC [时间线命令](../crates/engine/src/cmd/timeline.rs) 和 [现有像素测试](../crates/host/tests/it/timeline_interop.rs) | `file.exportTimeline` 可隔离图层预渲染，失败项可能仅出现在 `warnings` 中。现有 XML 回读测试两端都是 EC。新增测试必须让 FC 真正导入、保存、重开和导出。 |
-| FC [剪辑库](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/edit/src/lib.rs)、[依赖](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/edit/Cargo.toml)、[命令](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/commands.rs)、[会话](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/lib.rs) | `filmcraft-edit` 直接依赖少，仍需调用方提供序列、媒体边界、最短时长和 ID 分配。优先用 FC 原生会话执行命令，保留联动轨、历史及媒体语义。不要在 EC 里再写一份剪辑算法。 |
-| FC [CLI](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/apps/filmcraft-cli/src/main.rs)、[构建特性](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/apps/filmcraft-cli/Cargo.toml)、[MCP](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/automation/src/server.rs) | 锁版 CLI 默认特性列表为空，Whisper 可选，仍依赖 GPU、媒体、渲染、导出等库。先验证本地进程按需启动的成本。`run -` 整批读取 JSONL，不能引用上一条新分配的 ID。需要动态 ID 时由协调器逐步调用并检查返回。 |
+| FC [剪辑库](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/edit/src/lib.rs)、[依赖](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/edit/Cargo.toml)、[命令](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/commands.rs)、[会话](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/lib.rs) | `filmcraft-edit` 直接依赖少，仍需调用方提供序列、媒体边界、最短时长和 ID 分配。从 FC 命令实现中提取共享的类型化剪辑函数，由 FC 原生会话执行。保留联动轨、历史及媒体语义。不要在 EC 里再写一份剪辑算法。 |
+| FC [CLI](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/apps/filmcraft-cli/src/main.rs)、[构建特性](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/apps/filmcraft-cli/Cargo.toml)、[MCP](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/automation/src/server.rs) | 锁版 CLI 默认特性列表为空，Whisper 可选，仍依赖 GPU、媒体、渲染、导出等库。先验证本地进程按需启动的成本。`run -` 整批读取 JSONL，不能引用上一条新分配的 ID。正式计划用类型化结果引用，在 FC 进程内解析导入项和新片段 ID。 |
 | FC [工程格式](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/format/src/lib.rs)、[序列校验](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/project/src/sequence.rs)、[路径解析](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/doc_path.rs) | `sequence.inspect` 只含摘要，缺定格、插帧、完整曲线及字幕轨等信息。读取同一快照的完整强类型数据，再做 `Sequence::check()` 和业务比对。`decode` 只做边界等检查。不能拼摘要重写原生文件。相对素材路径以工程所在目录为基准，副本迁移后逐项校验解析结果。 |
 
-### 接入顺序
+### 正式接入与基线对照
 
-1. 先在 FC 锁版上跑离线探针。在其仓库根目录用 `cargo build --locked --release -p filmcraft-cli --no-default-features` 建立基线，分别记录 `cargo tree --locked -e normal -p filmcraft-cli` 与 EC 主需求第 6 节的依赖树。可用 `filmcraft-cli --project <副本.fcproj> mcp` 的私有标准输入输出按步调用 `command_run`。`sequence.open` 显式指定 `item`，再核对 `project.inspect` 返回的 `activeSequence`、`sequence.inspect` 和 `captions.list`。`doc_inspect` 的查询分开加锁。需要一致快照时由唯一写入者串行取数并核验前后版本，或由工作进程一次取全。
-2. 正式接入需要受限的本地 Rust 适配器。锁版 FC 的 `cli_mcp` 没有 EC 的读写根参数。只有已限制文件访问的进程可接工作工程。沿用 EC [目录限制](../crates/automation/src/confine.rs) 和 [输出保护](../crates/engine/src/output_guard.rs)，校验工程内间接引用、代理、临时文件、软链接和导出路径。工作进程也执行同一策略，缺授权根拒绝启动联动。网页和外部 Agent 只访问会话白名单，不转发任意 FC 指令、路径或脚本。
-3. 需要完整状态或原生命令无法精确落地时，在 FC 工作进程内增加只读快照、精确绑定等小接口，使用匹配版 `filmcraft-format` 与 `Session`。EC 默认构建不再增加 FC 应用依赖。后续若考虑进程内共享，先比较锁版、重复依赖、包体及延迟，再独立决定。升级上游版本单列兼容性验证。
+1. **正式执行。** 由本机 SDK 提交类型化剪辑计划。用户选中对象后，协调器冻结版本并通过受限本地 IPC 发送 FC 子计划。FC 工作进程持有自己的 Rust `Session`，在同一受控快照读取完整序列、字幕、锁轨及绑定，使用 `filmcraft-edit` 和原生会话编辑逻辑执行。导入结果引用、剪点计算、校验和媒体 ID 回读均在工作进程内完成。一次有依赖关系的剪辑计划无需 Agent 逐条往返。
+2. **访问边界。** 只有已限制文件访问的进程可接工作工程。沿用 EC [目录限制](../crates/automation/src/confine.rs) 和 [输出保护](../crates/engine/src/output_guard.rs)，校验工程内间接引用、代理、临时文件、软链接和导出路径。工作进程也执行同一策略，缺授权根拒绝启动联动。网页和外部 Agent 只访问会话白名单，不转发任意 FC 指令、路径或脚本。
+3. **版本与兼容。** 采用锁版 `filmcraft-format` 和原生结构校验。需要复用命令中的私有逻辑时先提取类型化函数，让原注册命令和工作进程共享实现。EC 默认构建不新增 FC 应用依赖。跨工程流程允许分阶段准备、校验和发布，统一返回一份联合回执。后续进程内共享与版本升级各自验证。
+
+4. **仅作基线。** 在 FC 锁版运行 `cargo build --locked --release -p filmcraft-cli --no-default-features` 和 `cargo tree --locked -e normal -p filmcraft-cli`，与 EC 原版比较。旧 `sequence.open`、`project.inspect`、`sequence.inspect`、`captions.list` 可核对结果。锁版 `cli_mcp` 没有 EC 的读写根参数，`doc_inspect` 分次加锁，均不能承担正式执行和一致快照。
 
 ## 3. 从画面选中到准确的时间和对象
 
@@ -49,7 +53,7 @@
 
 ### 时间与空间
 
-- 两端同为每秒 `254016000000` Tick，见 EC [编译期断言](../crates/interchange/src/lib.rs)。采用从零开始的帧号、分数帧率和 `[start,end)`。时间码只用于显示。分别保留序列时间、实际源画面采样、FC 效果时间、EC 合成时间与各层时间。调用 EC [属性写入](../crates/engine/src/cmd/prop.rs) 时明确 `timeBase: "comp"`，秒数只在原生命令边界换算，回读确认命中。
+- 两端同为每秒 `254016000000` Tick，见 EC [编译期断言](../crates/interchange/src/lib.rs)。采用从零开始的帧号、分数帧率和 `[start,end)`。时间码只用于显示。分别保留序列时间、实际源画面采样、FC 效果时间、EC 合成时间与各层时间。原生计划传类型化 Tick。兼容路径调用 EC [属性写入](../crates/engine/src/cmd/prop.rs) 时明确 `timeBase: "comp"`，秒数只在原生命令边界换算，回读确认命中。
 - FC [TrackItem](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/project/src/track.rs#L193-L222) 的 `source_time_at` 与 `effect_time_at` 在定格时可不同。反向取样减一个 Tick，[渲染器](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/render/src/lib.rs#L663-L705) 还会按媒体帧率向下对齐。插帧可能读取邻帧。变速曲线、光流、定格等必须跟随实际求值，不能仅换算区间首尾。多个序列帧共用同一源帧时，先确认按序列独立修改还是共享修改。
 - 按 FC [序列合成顺序](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/render/src/lib.rs#L232-L301) 查轨道、转场的两端、调整层与可见片段。转场可能采样剪点外的素材。点在混合区域时列出来源并允许切换。普通二维片段按显示区域、设备像素比、预览缩放、[motion_matrix](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/render/src/lib.rs#L464-L513) 的逆矩阵、绑定空间、EC [EvalCtx](../crates/render/src/eval.rs) 依次定位。矩阵按效果时间求值，包含锚点、旋转、非均匀缩放及两端像素宽高比。序列空间叠加层只反算自身映射，不再套一次原片运动。
 - 从渲染好的视频点回 EC 时，先用回片 `ClipId` 找绑定，再请求对应版本 EC 的图层候选与覆盖信息。点击透明洞应能选到底层。代理过旧、效果不可逆、多个来源或版本不同，允许切换到原合成隔离查看，不能猜测目标写入。未建立图层或轨迹的实拍物体只能作为跟踪或遮罩起点。
@@ -58,7 +62,7 @@
 
 ### 4.1 剪辑操作和绑定变化
 
-在隔离副本中调用 [FC 注册命令](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/commands.rs)。显式指定序列、目标、位置、轨道、联动选项及时间单位。遇到依赖活动状态的命令，先固定并核对状态。对比前后的完整序列，报告实际剪点、轨道、增删移动、链接、字幕、标记与所有绑定变化。
+在隔离副本中执行类型化操作，按 [FC 注册命令](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/commands.rs) 的行为核对结果。显式指定序列、目标、位置、轨道、联动选项及时间单位。遇到依赖活动状态的命令，先固定并核对状态。对比前后的完整序列，报告实际剪点、轨道、增删移动、链接、字幕、标记与所有绑定变化。
 
 | 操作 | 调用与约束 | 对已绑定镜头的处理 |
 | --- | --- | --- |
@@ -111,7 +115,7 @@
 
 1. **预演。** 单一协调器持有写权限。冻结联合版本、两份工程的会话代次与版本、媒体指纹、操作参数及授权范围，按 `requestId` 和请求内容去重。对副本执行操作，产生结构差异和候选帧。播放、选中、取消、拒绝均不改变已接受工程或撤销栈。重复提交同一请求返回原结果，同号不同内容报冲突。
 2. **暂存。** 每一代使用新的媒体路径和工程文件名。分别用 EC [file.saveCopy](../crates/engine/src/cmd/file_more.rs) 和 FC [file.saveCopy](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/commands.rs#L5346-L5377) 或等效受限操作落盘。保证相对引用基准不变，必要时显式重定位。保存可编辑 EC 版本时排除临时队列。保留原始工程、原素材与旧成片。
-3. **核验。** 在新进程重开并对比结构、实际引用及内容哈希，核验目标区间、音视频和边界帧。FC 的 [edit_group](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/lib.rs#L1077-L1116) 只合并自身可撤销编辑，失败后内部版本可能递增。EC 的 [engine.batch](../crates/engine/src/cmd/batch.rs) 也只管自身。MCP `command_batch` 逐项执行。不可依赖批命令、两次撤销或多文件逐个改名实现跨工程回滚。
+3. **核验。** 在新进程重开并对比结构、实际引用及内容哈希，核验目标区间、音视频和边界帧。FC 的 [edit_group](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/lib.rs#L1077-L1116) 只合并自身可撤销编辑，失败后内部版本可能递增。EC 的单次原生事务只发布本工程的改动。旧 [engine.batch](../crates/engine/src/cmd/batch.rs) 与 MCP 仅作行为对照。不可依赖批命令、两次撤销或多文件逐个改名实现跨工程回滚。
 4. **提交。** 重新取得写锁，校验基线版本、会话、文件哈希、全部目标和锁状态。先持久化不可变文件、清单、父版本和请求回执，再在同一文件系统原子切换唯一当前版本指针。外部改盘、超时或失败时保留上一个完整版本。指针已切换但响应丢失时，重试按回执恢复。晚到的渲染不能发布到新版本。
 5. **撤销与重做。** 一次联合编辑只对应一个历史项。一次撤销或重做切换到完整的旧内容或新内容，递增会话版本并使旧引用失效。崩溃后按已提交指针恢复，暂存垃圾只在确认未被当前、历史或活动任务引用后清理。单独报告工程已提交、预览失败、成片导出失败三种状态，重试导出不重复编辑。
 6. **刷新。** FC [媒体池](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/engine/src/media_pool.rs) 和 [预览缓存](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/render/src/preview.rs) 不能单靠同名覆盖保证刷新。缓存键纳入清单和绑定版本、素材与合成哈希、渲染设定、母版或代理身份、时间映射。把 EC 失效范围反投影到所有实例，考虑转场余量及跨帧采样。不能证明范围时扩大到整镜头或整段序列，并与清空缓存重算比对。
@@ -126,11 +130,11 @@
 
 ## 7. 排期与验收
 
-C0 可与主需求 M0 并行。C1 复用 M2 的真实帧预览，C2 和 C3 复用 M3、M4 的选择与版本控制。**C0–C3 是首版剪辑联动的交付范围**。C4–C6 单独验收，首版遇到暂不支持的行为应能明确拒绝并保留原片。
+C0 可与主需求 M0 并行。C1 依赖 P0 的类型化计划与原生工作进程，复用 M2 的真实帧预览，C2 和 C3 复用 M3、M4 的选择与版本控制。**C0–C3 是首版剪辑联动的交付范围**。C4–C6 单独验收，首版遇到暂不支持的行为应能明确拒绝并保留原片。
 
 | 节点 | 开发产物 | 完成依据 |
 | --- | --- | --- |
-| C0 版本与能力 | 锁版工作进程、可重复构建记录、命令与权限探针、基线工程生成器 | T01。对照仅 EC 和开启剪辑后的依赖与资源用量 |
+| C0 版本与能力 | 锁版 Rust 工作进程、类型化计划、可重复构建记录、能力与权限探针、基线工程生成器 | T01。对照仅 EC 和开启剪辑后的依赖与资源用量 |
 | C1 粗剪与定位 | 导入、排片、分割、修剪、移动、两种删除、完整快照与单一预览 | T02、T07 的基础剪辑部分。分别用人机入口重放同一组操作 |
 | C2 透明联动 | 送合成、反查、区间修改、正式母版回片、重复返修、整片导出 | T03–T06。保留真实 FC 导出及关联 EC 工程 |
 | C3 变更与恢复 | 绑定跟随剪点、一次撤销、重开、去重、冲突和故障恢复 | T07–T09。另验证 T10–T12 中尚不支持的输入能安全拒绝 |
@@ -144,7 +148,7 @@ C0 可与主需求 M0 并行。C1 复用 M2 的真实帧预览，C2 和 C3 复�
 
 | 编号 | 操作 | 通过条件 |
 | --- | --- | --- |
-| T01 | Windows 和无桌面 Linux 分别运行独立 EC 与联动模式。缺 FC、缺模型、缺读写根、工程内含越界路径各试一次 | 独立 EC 可用。联动明确报告缺失能力，未授权路径无读写。无桌面窗口，关闭页面后任务可继续 |
+| T01 | Windows 和无桌面 Linux 关闭 CLI 和 MCP 后，用 SDK 分别运行独立 EC 与联动模式。缺 FC、缺模型、缺读写根、工程内含越界路径各试一次 | 独立 EC 可用，安装 FC 工作进程即可完成联动操作。联动明确报告缺失能力，未授权路径无读写。无桌面窗口，关闭页面后任务可继续 |
 | T02 | 由空序列排出 A/B/C，预览首尾和 36、126 帧。变换缩放、代理比例、设备像素比，重开后再选 | A、B 同素材同源帧返回不同片段。序列长度 240 帧。重开后的旧引用不可提交。手动与 Agent 得到相同剪点 |
 | T03 | 在 B 建立透明绑定，导入后连续返修两次，核对第 89、90、209、210 帧 | 144 帧母版仅使用 `[12,132)`。B 只有一条有效叠加，A、C 无叠加。无参照底图，无重复音频，无多余轨。再次点中仍可回到 EC 目标 |
 | T04 | 对照两个同名光环，在整片第 126 帧选右手目标，提交 `[120,180)` 的放大 | 合成 48 帧选中正确对象。合成 42 至 101 共 60 帧的 XY 各为原曲线的 1.2 倍。119、180 及其余区间外序列帧属性不变。另一个光环、亮度和轨迹不变 |
@@ -158,7 +162,7 @@ C0 可与主需求 M0 并行。C1 复用 M2 的真实帧预览，C2 和 C3 复�
 | T12 | 对共享素材做整镜头变形，加入调色、源时间关键帧和关联音频，试滚动剪辑、滑移、外延超过余量、短素材和多机位 | 只处理授权视频实例，运动、变速和颜色各应用一次，音频不重复。精剪后重算绑定。短缺、无法保留的多机位或定格状态须阻止发布并报告原因 |
 | T13 | 用带已知硬切和渐变的自制素材探测切点，取消，确认其中一个，另试探测后改剪 | 探测和取消不改变主工程。记录命中、误报和漏报。只应用选定剪点，确认新片段和声音同步。旧结果被拒绝 |
 | T14 | 用中文逐词时间戳、A1 口播、未选中且未锁的 A2 配乐、同步字幕和已绑定特效做去停顿。重复生成字幕 | 词末边界正确，明确列出实际受影响轨。未授权音乐保持原样或整次拒绝。字幕不重复，手改内容保留 |
-| T15 | 同机同素材比较独立 EC、FC 单独运行、双进程冷启动和热缓存。对照局部刷新与完整重算 | 报告新增包体、峰值内存、临时磁盘、首帧、定位及返修到新帧 P50/P95、导出耗时和样本数。确定性路径逐帧一致，有损路径按事前容差验收 |
+| T15 | 同机同素材比较独立 EC、FC 单独运行、双进程冷启动和热缓存。对照局部刷新与完整重算 | 记录每份子计划的 IPC 轮次与字节数，确认没有逐帧或逐键命令。报告新增包体、峰值内存、临时磁盘、首帧、定位及返修到新帧 P50/P95、导出耗时和样本数。确定性路径逐帧一致，有损路径按事前容差验收 |
 
 直连实验只在 C6 评估。FC 的 [SourceProvider](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/render/src/lib.rs#L48-L59) 按 `ItemId` 取源，[MediaSource](https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/crates/media/src/lib.rs#L231-L251) 的 `FrameRequest` 只有时间和比例。需要按实例分配派生媒体 ID，验证预览和正式导出两条路径都能取到同一版本。禁止只接预览就移除母版。
 

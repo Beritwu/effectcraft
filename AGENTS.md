@@ -66,6 +66,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119
 EffectCraft is an open-source, Rust-native motion-graphics and compositing app (After Effects-class) for desktop and the web (WASM).
 
 ### Layout
+- Read [Native runtime and typed SDK requirements](docs/native-sdk.zh-CN.md) first for this fork's planned editing work. Use typed operations and one native transaction per EC edit plan. Code Mode and the viewer share the SDK. Keep MCP and CLI as optional adapters.
 - [Agent viewer requirements](docs/agent-viewer.zh-CN.md) describe this fork's planned lightweight engine, browser viewer and acceptance cases in Chinese.
 - [FilmCraft editing requirements](docs/filmcraft-editing.zh-CN.md) and [test vectors](docs/filmcraft-cases.v1.json) cover the optional timeline integration. Keep the standalone viewer usable without the FilmCraft worker.
 - Layers, checked by `cargo xtask layers`: nothing below L5 depends on egui, eframe, winit, rfd or cpal; L0-L4 build for wasm32. Details: [`docs/architecture.md`](docs/architecture.md).
