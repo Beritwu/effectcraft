@@ -248,7 +248,17 @@ pub fn call_result(r: Result<Reply, Error>) -> Value {
             ],
             "isError": false,
         }),
-        Err(e) => json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}),
+        Err(e) => json!({"content": [{"type": "text", "text": error_text(&e)}], "isError": true}),
+    }
+}
+
+/// A tool failure's text: a typed SDK refusal (D03-05) travels as its canonical
+/// `effectcraft-contracts` `SdkError` JSON, so a client reads the same typed error the in-process
+/// SDK answers (`code`, `message`, `nothing_published`, …); every other failure its message.
+fn error_text(e: &Error) -> String {
+    match e {
+        Error::Sdk(typed) => serde_json::to_string(typed).unwrap_or_else(|_| typed.to_string()),
+        other => other.to_string(),
     }
 }
 

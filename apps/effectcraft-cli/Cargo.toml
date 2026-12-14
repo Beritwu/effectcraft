@@ -16,6 +16,9 @@ path = "src/main.rs"
 effectcraft-engine = { workspace = true }
 effectcraft-host = { workspace = true }
 effectcraft-automation = { workspace = true }
+# The shared typed contracts (D03-05): the `sdk` subcommands speak the canonical CapabilityTable,
+# EditPlan, PlanPreview, EditReceipt and SdkError of the in-process SDK.
+effectcraft-contracts = { workspace = true }
 # `mcp`'s closed-app choice and the launcher of the desktop app beside the CLI.
 craft-control = { workspace = true, features = ["agents"] }
 # Only the UI-side `bench --ops` measurements (`ui-bench` below): the default CLI links no UI
@@ -30,6 +33,9 @@ effectcraft-sam2 = { workspace = true }
 serde_json = { workspace = true }
 image = { workspace = true }
 cpu-time = "1"
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [features]
 default = []

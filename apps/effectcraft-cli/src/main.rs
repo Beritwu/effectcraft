@@ -35,6 +35,10 @@
 //!     (classical engine, MobileSAM and SAM 2.1 (any installed size) when installed; IoU, flicker, re-appearance, seconds per frame)
 //! effectcraft-cli script FILE.jsx [F.ecproj] | --eval CODE    run an After Effects-style script
 //! effectcraft-cli replay SCRIPT.jsonl [--keep-going]        replay a repro script (docs/agents.md)
+//! effectcraft-cli sdk capabilities|snapshot|preview|commit|edit|undo|redo   the typed SDK surface
+//!     (--control PORT drives a live session; --project F.ecproj / --demo / --empty create an
+//!     explicit offline session, confined by --read-root / --write-root; --plan FILE|-|JSON,
+//!     --plan-ref FILE|-|JSON and --targets JSON speak the canonical contract JSON)
 //! effectcraft-cli mcp [--headless] [--when-closed launch|headless|error] [--autosave]   MCP server on stdio
 //!
 //! Project:  --project F.ecproj (or a positional *.ecproj) | --demo | --empty   (default: demo; mcp: empty)
@@ -104,7 +108,7 @@ fn stdout_broken() -> bool {
     STDOUT_FAILED.get().is_some_and(|k| *k != std::io::ErrorKind::BrokenPipe)
 }
 
-const USAGE: &str = "usage: effectcraft-cli <info|commands|exec|run|props|get|set|render-frame|render|script|replay|mcp> [args] [--json]
+const USAGE: &str = "usage: effectcraft-cli <info|commands|exec|run|props|get|set|render-frame|render|script|replay|sdk|mcp> [args] [--json]
   info                                     project + engine summary
   commands [--filter TEXT] [--enabled]     list engine commands
   exec <command-id> [--params JSON]        run one engine command (exec --list: list them, as `commands`)
@@ -116,7 +120,7 @@ const USAGE: &str = "usage: effectcraft-cli <info|commands|exec|run|props|get|se
                                            Repeatable; run after the <id> <json> pairs and --args-file
   props <comp> <layer> [--flat] [--time S] a layer's property tree with paths
   get <comp> <layer> <path> [--time S]     read a property
-  set <comp> <layer> <path> <value> [--time S] [--expression E]
+  set <comp> <layer> <path> <value> [--time S] [--time-base layer|comp] [--expression E]
   render-frame [--comp C] [--time S | --frame N] [--max-side PX | --scale K] [--out F.png] [--transparent]
   render [--comp C] --out FILE [--format F] [--start S] [--end S] [--work-area] [--fps N]
          [--resolution full|half|third|quarter|K] [--quality best|draft] [--channels rgb|rgba]
@@ -152,6 +156,18 @@ const USAGE: &str = "usage: effectcraft-cli <info|commands|exec|run|props|get|se
   replay SCRIPT.jsonl [--keep-going]       replay a repro script headless (journal.export, crash repros):
                                            per-step ok/error and the first failure; exits 1 when a step
                                            fails, an expectation is not met or a command panics
+  sdk capabilities                         the session's typed capability table (this CLI marked available)
+  sdk snapshot (--targets JSON | --comp C --layer L --prop U --frame N…)
+                                           one typed batch read: raw keys, static value, expression result
+                                           or error, interval modifiers and the effective value per frame
+  sdk preview --plan FILE|-|JSON           dry-run one typed EditPlan; the answer's `plan.plan` is a
+                                           single-use planRef bound to the session that previewed it
+  sdk commit --plan-ref FILE|-|JSON        publish a previewed plan through its planRef (one EditReceipt)
+  sdk edit --plan FILE|-|JSON              apply one typed EditPlan as one native transaction
+                                           (one history step, one revision, one receipt); --save persists
+  sdk undo | sdk redo                      one user undo/redo of the last published plan
+                                           (offline, each invocation is its own session: a planRef or
+                                           history does not outlive one; --save persists edits)
   mcp [--headless] [--when-closed launch|headless|error]
                                            MCP server (JSON-RPC over stdio): the open EffectCraft window while the
                                            ArtCraft Launcher's Settings > AI agents switch lets agents use it, else
@@ -165,6 +181,7 @@ const USAGE: &str = "usage: effectcraft-cli <info|commands|exec|run|props|get|se
                                            session without a window; scripts are refused
       [--bridge PORT]                      deprecated: drives `effectcraft --control PORT`
 options: --project F.ecproj | --demo | --empty   --save | --save-as F   --bridge PORT   --json   --gpu
+         sdk: --control PORT | --project/--demo/--empty   --read-root DIR --write-root DIR   --json
 <comp>: id or name, '-' = active comp; <layer>: id, '#n' or name; <value>: JSON or bare string";
 
 /// Options that take a value.
@@ -223,6 +240,17 @@ const VALUED: &[&str] = &[
     "--automation-read-root",
     "--automation-write-root",
     "--when-closed",
+    // sdk (D03-05)
+    "--control",
+    "--read-root",
+    "--write-root",
+    "--plan",
+    "--plan-ref",
+    "--targets",
+    "--prop",
+    "--layer",
+    // an explicit comp-time domain for the legacy key commands (D03-05)
+    "--time-base",
 ];
 
 /// Options without a value. Any other `--option` is a usage error.
@@ -730,6 +758,7 @@ fn run(cmd: &str, args: &Args, json_out: bool) -> Result<(), Failure> {
                 }
             }
         }
+        "sdk" => sdk_cmd(args, json_out)?,
         "commands" => list_commands_cmd(args, json_out)?,
         "exec" if args.flag("--list") => list_commands_cmd(args, json_out)?,
         "script" => script_cmd(args, json_out)?,
@@ -835,14 +864,25 @@ fn run(cmd: &str, args: &Args, json_out: bool) -> Result<(), Failure> {
             let expr = args.opt("--expression").map(str::to_string);
             let need = if expr.is_some() { 3 } else { 4 };
             if args.pos.len() < need {
-                return usage_err("set <comp> <layer> <path> <value> [--time S] [--expression E]");
+                return usage_err("set <comp> <layer> <path> <value> [--time S] [--time-base layer|comp] [--expression E]");
             }
+            // An explicit comp-time domain (D03-05): comp seconds reach `prop.addKey` only when
+            // `--time-base comp` says so; the default stays layer time, never an ambiguous
+            // silent conversion.
+            let time_base = match args.opt("--time-base") {
+                None => None,
+                Some(v @ ("layer" | "comp")) => Some(v.to_string()),
+                Some(other) => return usage_err(&format!("--time-base takes layer or comp, not `{other}`")),
+            };
             let (comp, layer, path) = (args.pos[0].clone(), args.pos[1].clone(), args.pos[2].clone());
             let value = args.pos.get(3).map(|v| value_arg(v));
             let _lock = project_lock::for_save(args)?;
             let mut b = backend(args, true)?;
-            let a =
+            let mut a =
                 json!({"comp": reference(&comp), "layer": reference(&layer), "path": path, "value": value, "time": args.num("--time")?, "expression": expr});
+            if let Some(tb) = time_base {
+                a["timeBase"] = json!(tb);
+            }
             let v = tool(&mut b, "set_property", a)?;
             let saved = maybe_save(&mut b, args)?;
             emit(&with_saved(v, saved), json_out);
@@ -983,6 +1023,147 @@ fn mcp_backend(args: &Args) -> Result<Backend, Failure> {
     cfg.write_root = write.into_iter().next();
     cfg.launch = std::env::current_exe().ok().and_then(|cli| craft_control::agents::launcher(&cli, agents::APP_EXE));
     Ok(agents::live(cfg)?)
+}
+
+/// `sdk <verb>`: the typed SDK surface (D03-05, docs/development/D03-precise-editing/README.md#d03-05)
+/// — the same capability table, plans and receipts the MCP tools answer, over
+/// `effectcraft-contracts` JSON and `Session::sdk()`. The session is a live one (`--control PORT`)
+/// or an explicit offline one (`--project F.ecproj`, `--demo`, `--empty`), confined by
+/// `--read-root` / `--write-root` when given. A capability the session lacks is the runtime's
+/// typed refusal, never a silent fallback to per-frame legacy commands.
+fn sdk_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
+    let Some(verb) = args.pos.first().cloned() else {
+        return usage_err("sdk needs a verb: capabilities | snapshot | preview | commit | edit | undo | redo");
+    };
+    let mut b = sdk_backend(args)?;
+    // The mutating verbs take the same save lock as every other saving run.
+    let _lock = matches!(verb.as_str(), "commit" | "edit" | "undo" | "redo").then(|| project_lock::for_save(args)).transpose()?;
+    let (tool, params) = match verb.as_str() {
+        "capabilities" => {
+            // The CLI's own report: the session's table with this adapter marked available.
+            let value = sdk_capabilities_value(&mut b)?;
+            emit(&value, json_out);
+            return Ok(());
+        }
+        "snapshot" => ("sdk_snapshot", snapshot_params(args)?),
+        "preview" => ("sdk_preview", json!({"plan": read_json_arg(args, "--plan", "A plan")?})),
+        "commit" => ("sdk_commit", json!({"planRef": read_json_arg(args, "--plan-ref", "A plan reference")?})),
+        "edit" => ("sdk_edit", json!({"plan": read_json_arg(args, "--plan", "A plan")?})),
+        "undo" => ("sdk_undo", json!({})),
+        "redo" => ("sdk_redo", json!({})),
+        other => return usage_err(&format!("unknown sdk verb `{other}` (capabilities | snapshot | preview | commit | edit | undo | redo)")),
+    };
+    match tools::run(&mut b, tool, &params) {
+        Ok(tools::Reply::Json(v)) => {
+            let saved = maybe_save(&mut b, args)?;
+            emit(&with_saved(v, saved), json_out);
+            Ok(())
+        }
+        Ok(tools::Reply::Image { .. }) => Err(Failure::Error("unexpected image".into())),
+        // The canonical typed refusal: its JSON on stdout with --json, the message on stderr.
+        Err(effectcraft_automation::Error::Sdk(typed)) => {
+            let body = serde_json::to_value(&typed).map(|error| json!({"error": error})).unwrap_or_else(|_| json!({"error": typed.message.clone()}));
+            if json_out {
+                say!("{body}");
+            }
+            note!("effectcraft-cli sdk {verb}: {typed}");
+            std::process::exit(1);
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The `sdk` backend: a live session (`--control PORT`, the app's per-launch control token) or an
+/// explicit offline session. No implicit demo: the offline session is always a stated choice.
+fn sdk_backend(args: &Args) -> Result<Backend, Failure> {
+    if let Some(addr) = args.opt("--control") {
+        if args.opt("--bridge").is_some() || args.project.is_some() || args.flag("--demo") {
+            return usage_err("--control drives the running app's session; use `exec file.open` for another project");
+        }
+        // The app keeps a per-launch token for its port (#2122); read again on every connection.
+        let sign_in = effectcraft_automation::SignIn::Control(effectcraft_automation::control_token::app(
+            effectcraft_host::config_dir,
+            effectcraft_host::app_dirs::current().mode == effectcraft_host::app_dirs::Mode::Platform,
+        ));
+        return Ok(Backend::bridge(addr, sign_in)?);
+    }
+    if args.project.is_none() && !args.flag("--demo") && !args.flag("--empty") {
+        return usage_err("sdk needs `--control PORT` (a live session) or an explicit offline session (`--project F.ecproj`, `--demo` or `--empty`)");
+    }
+    let mut b = Backend::headless(session(args)?);
+    // The automation roots, as `mcp`'s: a direction without a root grants nothing. Confined
+    // before `--project` opens, so the start project must lie inside them too.
+    let read: Vec<std::path::PathBuf> = args.opts("--read-root").into_iter().map(std::path::PathBuf::from).collect();
+    let write: Vec<std::path::PathBuf> = args.opts("--write-root").into_iter().map(std::path::PathBuf::from).collect();
+    if !read.is_empty() || !write.is_empty() {
+        b.confine(effectcraft_automation::confine::Confinement::new(&read, &write)?);
+    }
+    open_start_project(&mut b, args, false)?;
+    Ok(b)
+}
+
+/// The session's capability table with the CLI adapter marked available (the engine's table
+/// reports why it cannot: the adapters live above it).
+fn sdk_capabilities_value(b: &mut Backend) -> Result<Value, Failure> {
+    let value = b.sdk("capabilities", json!({}))?;
+    let mut table: effectcraft_contracts::refs::CapabilityTable =
+        serde_json::from_value(value).map_err(|e| Failure::Error(format!("the capability table does not decode: {e}")))?;
+    effectcraft_automation::sdk::mark_adapter(&mut table, effectcraft_contracts::refs::CapabilityId::CliAdapter);
+    serde_json::to_value(&table).map_err(|e| Failure::Error(format!("the capability table does not serialize: {e}")))
+}
+
+/// `sdk snapshot`'s params: `--targets JSON`, or `--comp C --layer L --prop U` with one or more
+/// `--frame N` (numeric ids; the canonical target never falls back to a name or a list position).
+fn snapshot_params(args: &Args) -> Result<Value, Failure> {
+    if let Some(targets) = args.opt("--targets") {
+        let v: Value = serde_json::from_str(targets).map_err(|e| Failure::Usage(format!("--targets is not valid JSON: {e}")))?;
+        if !v.is_array() {
+            return usage_err("--targets must be a JSON array of {\"target\": {\"comp\", \"layer\", \"property\"}, \"frames\": […]}");
+        }
+        return Ok(json!({"targets": v}));
+    }
+    let (Some(comp), Some(layer), Some(prop)) = (args.opt("--comp"), args.opt("--layer"), args.opt("--prop")) else {
+        return usage_err("sdk snapshot needs --comp C --layer L --prop U (numeric ids) with --frame N, or --targets JSON");
+    };
+    let mut frames = vec![];
+    for f in args.opts("--frame") {
+        let n: i64 = f.parse().map_err(|_| Failure::Usage(format!("--frame: not a number: {f}")))?;
+        frames.push(json!(n));
+    }
+    if frames.is_empty() {
+        return usage_err("sdk snapshot needs at least one --frame N");
+    }
+    Ok(json!({"targets": [{
+        "target": {"comp": id_arg(comp, "comp")?, "layer": id_arg(layer, "layer")?, "property": id_arg(prop, "prop")?},
+        "frames": frames,
+    }]}))
+}
+
+/// A numeric id argument.
+fn id_arg(v: &str, what: &str) -> Result<u64, Failure> {
+    v.parse().map_err(|_| Failure::Usage(format!("--{what}: not a numeric id: `{v}`")))
+}
+
+/// A JSON argument given as a file path, `-` (standard input) or an inline JSON document.
+fn read_json_arg(args: &Args, key: &str, what: &str) -> Result<Value, Failure> {
+    let Some(v) = args.opt(key) else {
+        return usage_err(&format!("{what} needs `{key} FILE|-|JSON`"));
+    };
+    let text = if v == "-" {
+        use std::io::Read;
+        let mut s = String::new();
+        std::io::stdin()
+            .lock()
+            .take(MAX_COMMANDS_BYTES)
+            .read_to_string(&mut s)
+            .map_err(|e| Failure::Error(format!("cannot read {key} from standard input: {e}")))?;
+        s
+    } else if v.trim_start().starts_with(['{', '[']) {
+        v.to_string()
+    } else {
+        std::fs::read_to_string(v).map_err(|e| Failure::Error(format!("cannot read {key} {v}: {e}")))?
+    };
+    serde_json::from_str(&text).map_err(|e| Failure::Usage(format!("{key}: not valid JSON: {e}")))
 }
 
 fn positional<const N: usize>(args: &Args, usage: &str) -> Result<[String; N], Failure> {

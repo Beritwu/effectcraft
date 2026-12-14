@@ -79,6 +79,11 @@ const READ_ONLY: &[&str] = &[
     "get_state",
     "ui_inspect",
     "ui_elements",
+    // The typed SDK surface (D03-05): a read changes nothing; a preview dry-runs on a working copy
+    // and publishes nothing.
+    "sdk_capabilities",
+    "sdk_snapshot",
+    "sdk_preview",
 ];
 /// Tools that write files without changing the project.
 const WRITES_FILES: &[&str] = &["save_project", "render_frame", "screenshot"];
@@ -594,6 +599,53 @@ fn batch_tool(b: &mut Backend, a: &Value) -> Result<Reply> {
         v => v.clone(),
     };
     json_reply(b.exec("engine.batch", obj(&[("steps", Some(&steps)), ("label", get(a, "label")), ("atomic", get(a, "atomic"))]))?)
+}
+
+// typed SDK tools (D03-05): the same capability table, plans and receipts as the in-process SDK.
+// Every one enters through `Backend::sdk` — the headless session's `Session::sdk()` or the
+// bridged app's `sdk.*` control method — and answers canonical `effectcraft-contracts` JSON. A
+// missing capability is the runtime's typed refusal, never a silent fallback to per-frame legacy
+// commands.
+
+/// `sdk_capabilities`: the runtime's capability table with this adapter reported available.
+fn sdk_capabilities(b: &mut Backend, _: &Value) -> Result<Reply> {
+    let value = b.sdk("capabilities", json!({}))?;
+    let mut table: effectcraft_contracts::refs::CapabilityTable =
+        serde_json::from_value(value).map_err(|e| Error::Other(format!("the capability table does not decode: {e}")))?;
+    crate::sdk::mark_adapter(&mut table, effectcraft_contracts::refs::CapabilityId::McpAdapter);
+    let value = serde_json::to_value(&table).map_err(|e| Error::Other(format!("the capability table does not serialize: {e}")))?;
+    json_reply(value)
+}
+
+/// `sdk_snapshot`: one batch read — every target at every frame, in the engine's evaluation order.
+fn sdk_snapshot(b: &mut Backend, a: &Value) -> Result<Reply> {
+    json_reply(b.sdk("snapshot", a.clone())?)
+}
+
+/// `sdk_preview`: dry-run one plan; the published `PlanPreview` carries the single-use `planRef`.
+fn sdk_preview(b: &mut Backend, a: &Value) -> Result<Reply> {
+    json_reply(b.sdk("preview", a.clone())?)
+}
+
+/// `sdk_commit`: publish a previewed plan through its single-use `planRef`.
+fn sdk_commit(b: &mut Backend, a: &Value) -> Result<Reply> {
+    json_reply(b.sdk("commit", a.clone())?)
+}
+
+/// `sdk_edit`: apply one plan as one native transaction (one history step, one revision, one
+/// receipt); a repeated request id answers the original receipt.
+fn sdk_edit(b: &mut Backend, a: &Value) -> Result<Reply> {
+    json_reply(b.sdk("edit", a.clone())?)
+}
+
+/// `sdk_undo`: one user undo of the last published plan.
+fn sdk_undo(b: &mut Backend, _: &Value) -> Result<Reply> {
+    json_reply(b.sdk("undo", json!({}))?)
+}
+
+/// `sdk_redo`: one user redo of the undone step.
+fn sdk_redo(b: &mut Backend, _: &Value) -> Result<Reply> {
+    json_reply(b.sdk("redo", json!({}))?)
 }
 
 // bridge-only tools
@@ -1112,6 +1164,95 @@ static TOOLS: &[ToolDef] = &[
         bridge_only: false,
         schema: || schema(json!({}), &[]),
         run: doc_inspect,
+    },
+    ToolDef {
+        name: "sdk_capabilities",
+        description: "The typed SDK's capability table for this session: every capability with its contract version, whether it is available now, and the reason for everything it is not (a missing native capability is reported as such, never silently replaced by per-frame legacy commands). Read with sdk_snapshot/sdk_preview/sdk_edit/sdk_commit/sdk_undo/sdk_redo, which answer the canonical effectcraft-contracts JSON (EditPlan, PlanPreview, EditReceipt, SdkError).",
+        bridge_only: false,
+        schema: || schema(json!({}), &[]),
+        run: sdk_capabilities,
+    },
+    ToolDef {
+        name: "sdk_snapshot",
+        description: "One typed batch read: every target at every comp frame in ONE call (a per-frame loop produces no hidden calls). `targets: [{\"target\": {\"comp\", \"layer\", \"property\"}, \"frames\": [compFrame, …]}]` — property uids come from the runtime's reads, never from names or list positions. Each snapshot carries the revision, the raw keys with full metadata (interpolation, easing, tangents, roving, mute, label), the static value, the expression result or its error, the interval modifiers and the final effective value in the renderer's evaluation order. A missing expression host or a failing expression is reported, never claimed as evaluated.",
+        bridge_only: false,
+        schema: || {
+            schema(
+                json!({
+                    "targets": {
+                        "type": "array", "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target": {
+                                    "type": "object",
+                                    "properties": {
+                                        "comp": {"type": "integer", "description": "Composition id."},
+                                        "layer": {"type": "integer", "description": "Layer id (never a name or a list position)."},
+                                        "property": {"type": "integer", "description": "Property uid."}
+                                    },
+                                    "required": ["comp", "layer", "property"], "additionalProperties": false
+                                },
+                                "frames": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "description": "Comp frames (zero-based) to read."}
+                            },
+                            "required": ["target", "frames"], "additionalProperties": false
+                        }
+                    }
+                }),
+                &["targets"],
+            )
+        },
+        run: sdk_snapshot,
+    },
+    ToolDef {
+        name: "sdk_preview",
+        description: "Dry-run one typed EditPlan without publishing: validation, the concrete differences (`changes`), the bounded impact (`affected`; null = unknown, recompute everything) and up to 12 control frames (before/after values). The answer's `plan.plan` is a single-use `planRef` bound to session, generation and baseline — commit it with sdk_commit; a stale baseline, a second commit or another generation fails with the typed SdkError and publishes nothing. `plan` is the canonical contract JSON: {\"request_id\", \"target\": {\"comp\", \"layer\", \"property\"}, \"expected_revision\", \"operations\": [{\"Multiply\": {\"range\": {\"start\", \"end\"}, \"channels\", \"factor\", \"overwrite\"?}} | {\"WriteKeys\": {\"keys\": [{\"time\" (layer ticks), \"value\", \"in_interp\"?, \"out_interp\"?, \"label\"?}], \"overwrite\"?}}]}.",
+        bridge_only: false,
+        schema: || {
+            schema(
+                json!({"plan": {"type": ["object", "string"], "description": "The EditPlan as canonical contract JSON (or a JSON string of it)."}}),
+                &["plan"],
+            )
+        },
+        run: sdk_preview,
+    },
+    ToolDef {
+        name: "sdk_commit",
+        description: "Publish a previewed plan through its single-use `planRef` (the `plan.plan` of an sdk_preview answer): one request, one EditReceipt — before/after revisions, the published changes, the undo reference and the warnings. A second commit, a plan whose baseline moved on, a replaced project or another session fails with the typed SdkError (`StalePlan`/`WrongEpoch`/`VersionConflict`) and publishes nothing. Offline, a planRef lives in the session that previewed it: one-shot CLI/MCP sessions cannot commit another session's reference, and the typed refusal says so.",
+        bridge_only: false,
+        schema: || {
+            schema(
+                json!({"planRef": {"type": ["object", "string"], "description": "The PlanRef as canonical contract JSON (or a JSON string of it)."}}),
+                &["planRef"],
+            )
+        },
+        run: sdk_commit,
+    },
+    ToolDef {
+        name: "sdk_edit",
+        description: "Apply one typed EditPlan as one native transaction: one history step, one revision bump, one ProjectChanged, one EditReceipt — zero legacy command dispatches, however many keys or frames the plan carries. A plan carrying `request_id` is deduplicated: a retry with the same id and plan answers the original receipt (even after an undo, which never redoes); the same id with a different plan is refused. Ranges are half-open comp frames; key `time`s are layer ticks; `overwrite` is explicit (the default refuses a key or modifier the property already carries). Errors are the typed SdkError JSON with `nothing_published: true`.",
+        bridge_only: false,
+        schema: || {
+            schema(
+                json!({"plan": {"type": ["object", "string"], "description": "The EditPlan as canonical contract JSON (or a JSON string of it)."}}),
+                &["plan"],
+            )
+        },
+        run: sdk_edit,
+    },
+    ToolDef {
+        name: "sdk_undo",
+        description: "One user undo of the last published plan through the typed SDK (the whole plan, as one step); the answer carries the session revision after it. Fails with the typed SdkError when the history is empty or a script render is running — nothing changes.",
+        bridge_only: false,
+        schema: || schema(json!({}), &[]),
+        run: sdk_undo,
+    },
+    ToolDef {
+        name: "sdk_redo",
+        description: "One user redo of the step sdk_undo last undid, through the typed SDK; the answer carries the session revision after it.",
+        bridge_only: false,
+        schema: || schema(json!({}), &[]),
+        run: sdk_redo,
     },
     ToolDef {
         name: craft_control::agents::FOLDERS_TOOL,

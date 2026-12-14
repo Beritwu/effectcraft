@@ -13,6 +13,10 @@ workspace = true
 craft-jsonrpc = { workspace = true }
 craft-mime = { workspace = true }
 effectcraft-engine = { workspace = true }
+# The shared typed contracts (D03-05): the `sdk_*` tools answer the canonical CapabilityTable,
+# EditPlan, PlanPreview, EditReceipt and SdkError of the in-process SDK.
+effectcraft-contracts = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 image = { workspace = true }

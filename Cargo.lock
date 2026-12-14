@@ -2537,11 +2537,13 @@ dependencies = [
  "craft-control",
  "craft-jsonrpc",
  "craft-mime",
+ "effectcraft-contracts",
  "effectcraft-engine",
  "effectcraft-host",
  "effectcraft-model",
  "effectcraft-script",
  "image",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -2554,6 +2556,7 @@ dependencies = [
  "cpu-time",
  "craft-control",
  "effectcraft-automation",
+ "effectcraft-contracts",
  "effectcraft-engine",
  "effectcraft-gpu",
  "effectcraft-host",
@@ -2565,6 +2568,7 @@ dependencies = [
  "effectcraft-ui-egui",
  "image",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3004,6 +3008,20 @@ dependencies = [
  "serde_json",
  "socket2",
  "web-time",
+]
+
+[[package]]
+name = "effectcraft-sdk-client"
+version = "0.26.0"
+dependencies = [
+ "effectcraft-contracts",
+ "effectcraft-engine",
+ "effectcraft-host",
+ "effectcraft-time",
+ "memory-stats",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
