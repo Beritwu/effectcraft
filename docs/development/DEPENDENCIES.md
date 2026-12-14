@@ -19,7 +19,7 @@
 - **原生编辑只做一次。** [D01-04](D01-native-sdk/README.md#d01-04) 实现区间修饰和成组写键。[D01-07](D01-native-sdk/README.md#d01-07) 通过后，预览器、外部 SDK、适配器、FC 排片和本地计费联调可以分头推进。[D03-04](D03-precise-editing/README.md#d03-04) 负责交互验收。
 - **先把整片做出来，再验所有出口。** [D04-05](D04-filmcraft/README.md#d04-05) 提供 FC 真实成片供 [D06-07](D06-billing/README.md#d06-07) 对账。绑定跟剪、恢复和安全拒绝继续做到 [D04-08](D04-filmcraft/README.md#d04-08)。两条线在 B5 前汇合。
 - **本地购买可用后，中继与算力分开。** [D06-06](D06-billing/README.md#d06-06) 后可分别做设备授权和平台资源账本。[D08-05](D08-cloud-compute/README.md#d08-05) 对照两条路径的实际费用。云端成片不再消耗本地导出次数。
-- **交付目标分开记录。** [D05-05](D05-harness/README.md#d05-05) 独立验收领域框架。[D09-05](D09-release-gate/README.md#d09-05) 汇总四档首发证据。M5–M6 的创作扩展、C4–C6 和未定选型另见[后续开发](FOLLOW-UP.md)。
+- **交付目标分开记录。** [D05-05](D05-harness/README.md#d05-05) 独立验收领域框架。[D09-05](D09-release-gate/README.md#d09-05) 汇总四档首发证据。提供或承诺 Harness 自动审片、自动返修或恢复时，按 [B6](../business-requirements.zh-CN.md#b6-review) 追加 D05-05 的实测证据。这是有条件的发布要求，表中仅列无条件前置。M5–M6 的创作扩展、C4–C6 和未定选型另见[后续开发](FOLLOW-UP.md)。
 
 ## 逐项查前置与下游
 

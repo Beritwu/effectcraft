@@ -21,7 +21,7 @@
 
 - [SDK §3](../native-sdk.zh-CN.md) 约束会话、工程代次、预期版本、合成、图层、叶属性 UID 和逐级实例路径。查询原键、表达式结果与实际生效值时标明取值阶段。删除、重开或过期后重新定位，拒绝同名或序号回退。
 - [Viewer §4](../agent-viewer.zh-CN.md) 的 `frameRef` 绑定真实呈现帧、视图和渲染选项，`selectionRef` 固定用户选择的对象和范围，`planRef` 绑定已预演的差异和输入指纹。二进制画面单独取用，断连或取消时释放资源。
-- [联动 §3](../filmcraft-editing.zh-CN.md) 另带清单版本、两端代次、轨道、放置实例、媒体指纹和绑定。一个素材可有多个放置。帧从零开始，区间左闭右开，分数帧率按每秒 `254016000000` Tick 换算。分别保留序列、源采样、FC 效果、EC 合成与图层时间。Web 传输 64 位 ID、版本及 Tick 用十进制字符串。
+- [联动 §3](../filmcraft-editing.zh-CN.md) 另带清单版本、两端代次、轨道、放置实例、媒体指纹和绑定。一个素材可有多个放置。帧从零开始，区间左闭右开，分数帧率按每秒 `254016000000` Tick 换算。分别保留序列、源采样、FC 效果、EC 合成与图层时间。Web 传输 64 位 ID、版本及 Tick 用十进制字符串。按[联动探针](../filmcraft-editing.zh-CN.md#fc-effect-time)区分 FC 效果时间和画面采样，未绑定的 EC 时间保留空值。
 
 ### 同一句修改指令的两种输入
 
@@ -43,4 +43,4 @@
 | 本地最终导出 | 以 `ExportId` 和请求标识关联预留、成片核验与一次结算 | 失败、取消、未交付释放预留。下载、复制、普通预览和中间回片不重复扣次 |
 | 云端执行 | 任务关联授权预算、租约、执行回执和点数账本，实际资源按已确认规则结算 | 仅转发、排队、重放或平台故障不扣算力。用户取消按已明示的实际用量结算。云端成片不再扣本地次数 |
 
-编辑请求、支付事件、授权、导出和算力任务分别去重，不能凭其中一个成功状态推断其他环节成功。详见 [SDK §4](../native-sdk.zh-CN.md)、[联动 §5](../filmcraft-editing.zh-CN.md) 与 [商业 §3–5](../business-requirements.zh-CN.md)。
+编辑请求、支付事件、授权、导出和算力任务分别去重，不能凭其中一个成功状态推断其他环节成功。详见 [SDK §4](../native-sdk.zh-CN.md)、[联动 §5](../filmcraft-editing.zh-CN.md) 与 [商业 §3–5](../business-requirements.zh-CN.md)。分别对照 [B2 本地导出](../business-requirements.zh-CN.md#b2-ledger)、[B3 中继](../business-requirements.zh-CN.md#b3-load)和 [B4 算力](../business-requirements.zh-CN.md#b4-ledger)，按同一任务关联回执。

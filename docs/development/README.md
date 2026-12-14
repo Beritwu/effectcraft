@@ -4,7 +4,7 @@
 
 [按前置条件派工](DEPENDENCIES.md) · [查公共接口](CONTRACTS.md) · [按用例查验收](ACCEPTANCE.md) · [查看后续开发与调查](FOLLOW-UP.md)
 
-本轮根据 [8058f017 的需求原文](https://github.com/Beritwu/effectcraft/tree/8058f0178cab203a20f9b1bea1a415d54814436b/docs) 整理。**10 个任务包，55 个开发与验收节点，均待实现或待验证。** 编号用于派工，不能据此推算工期或完成率。原文保留产品定义、样例和完整验收条件，拆分页说明谁实现、依赖什么、如何验证。
+初次拆分依据 [8058f017 的需求原文](https://github.com/Beritwu/effectcraft/tree/8058f0178cab203a20f9b1bea1a415d54814436b/docs)。当前验收以本分支原文和[跨模块验收样例](ACCEPTANCE.md#shared-cases)为准。**10 个任务包，55 个开发与验收节点，均待实现或待验证。** 编号用于派工，不能据此推算工期或完成率。原文保留产品定义、样例和完整验收条件，拆分页说明谁实现、依赖什么、如何验证。
 
 ## 从这里开始
 

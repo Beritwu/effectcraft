@@ -4,6 +4,17 @@
 
 S、A、T 共 33 个用例。下表给出取证位置，完整输入和通过条件沿用各节原文。H、B 为框架和发行节点，单独列出。一次测试可支持多项验收，只有覆盖对应条件的记录才可复用。本页没有产品实测通过记录。
 
+<a name="shared-cases"></a>
+
+## 跨模块验收样例
+
+| 用例 | 共用输入与判定 | 交接要求 |
+| --- | --- | --- |
+| A01、S02–S03、S07、B5 | [240 帧音画基线](../agent-viewer.zh-CN.md#a01-audio)与 [720 帧性能副本](../native-sdk.zh-CN.md#sdk-benchmark) | D00-01 交工程与摘要，D01-07、D03-01、D09-01 分别留存正确性与性能结果 |
+| T04、T10 | [五种时间记录](../filmcraft-editing.zh-CN.md#fc-effect-time) | D00-02 定义记录，D00-03 生成样例，D04-04 复核偏移层，D04-08 验拒绝，C4 验正向 |
+| H3、B6 | [审片路径及技能清单](../business-requirements.zh-CN.md#b6-review) | D09-03 登记声明，D09-05 按声明核验。提供或承诺相应自动化或恢复能力时追加 D05-05 的 H3 证据 |
+| B2–B5 | [导出计次](../business-requirements.zh-CN.md#b2-ledger)、[中继压测](../business-requirements.zh-CN.md#b3-load)、[云预算](../business-requirements.zh-CN.md#b4-ledger) | D06–D08 分别取证。D09-03 核对已批准规则、分档实测与账单，模拟结果不可充当上线证据 |
+
 ## 原生与兼容入口
 
 [SDK §5](../native-sdk.zh-CN.md) · S01–S06 汇总到 [D01-07](D01-native-sdk/README.md#d01-07)。每个操作先比结果，再比速度。
@@ -74,7 +85,7 @@ S、A、T 共 33 个用例。下表给出取证位置，完整输入和通过条
 | B3 | [D07-01](D07-cloud-mcp/README.md#d07-01)、[D07-02](D07-cloud-mcp/README.md#d07-02)、[D07-03](D07-cloud-mcp/README.md#d07-03)、[D07-04](D07-cloud-mcp/README.md#d07-04) | 真实外部 Agent 中继可撤销，正常高频可恢复，风控不收费 |
 | B4 | [D08-01](D08-cloud-compute/README.md#d08-01)、[D08-02](D08-cloud-compute/README.md#d08-02)、[D08-03](D08-cloud-compute/README.md#d08-03)、[D08-04](D08-cloud-compute/README.md#d08-04)、[D08-05](D08-cloud-compute/README.md#d08-05) | 有预算才执行，点数与账单一致，租户隔离，成片不重复扣本地额度 |
 | B5 | [D09-01](D09-release-gate/README.md#d09-01)、[D09-02](D09-release-gate/README.md#d09-02)、[D09-03](D09-release-gate/README.md#d09-03) | 能力、性能与真实满额成本复核后冻结可售权益 |
-| B6 | [D09-04](D09-release-gate/README.md#d09-04)、[D09-05](D09-release-gate/README.md#d09-05) | 目标地区合规与运维证据齐全，四档全流程可核验 |
+| B6 | [D09-04](D09-release-gate/README.md#d09-04)、[D09-05](D09-release-gate/README.md#d09-05) | 按声明核验审片、返修和技能范围，目标地区合规与运维证据齐全，四档全流程可核验 |
 
 ## 交付记录
 
