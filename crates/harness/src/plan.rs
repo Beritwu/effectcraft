@@ -16,8 +16,9 @@
 //! evidence bundle must be fresh against the live session, and the plan's baseline must match the
 //! session revision. A refusal at any of those points leaves the session untouched. Submission
 //! itself is `preview` → `commit_preview` through [`Session::sdk`], one native transaction each;
-//! a request id the engine already committed answers its original receipt from the engine's own
-//! store (the same fingerprint the commit pipeline computes), so a retry never edits twice.
+//! a request id the engine already committed is resubmitted through the engine's own commit path,
+//! whose request dedup runs before the baseline check and answers the original receipt, so a retry
+//! never edits twice.
 //!
 //! The run assembles a serializable [`TaskRecord`] (framework §4: 任务 ID、目标、作用域、约束、预算、
 //! 素材与工程版本、技能锁定记录、计划、回执和证据引用) that survives a restart without chat history.
@@ -29,12 +30,11 @@ use std::time::Instant;
 use effectcraft_contracts::error::ErrorCode;
 use effectcraft_contracts::ids::{CompId, LayerId, ProjectEpoch, RequestId, Revision};
 use effectcraft_contracts::ops::{ChannelMask, EditPlan, KeyWrite, Operation, PlanPreview, Target};
-use effectcraft_contracts::receipt::{AppliedChange, EditReceipt, EditStatus, UndoRef};
+use effectcraft_contracts::receipt::EditReceipt;
 use effectcraft_contracts::refs::CapabilityId;
 use effectcraft_contracts::time::CompFrameRange;
 use effectcraft_engine::Session;
-use effectcraft_engine::plan as engine_plan;
-use effectcraft_project::{ItemId, LayerId as DocLayerId};
+use effectcraft_engine::confine::{Access, Confinement};
 use serde::{Deserialize, Serialize};
 
 use crate::evidence::{EvidenceBundle, StaleEvidence};
@@ -363,77 +363,28 @@ fn check_evidence(task: &CreativeTask, bundle: &EvidenceBundle, session: &Sessio
     bundle.check_fresh(session, &fingerprints).map_err(|stale| ExecutionError::StaleEvidence { stale })
 }
 
-/// A committed request answers its original receipt from the engine's own store — the same
-/// fingerprint the commit pipeline computes, so a retry is recognised exactly as the runtime
-/// recognises it, and a different intent under a committed id is refused.
-fn replay_if_committed(session: &Session, plan: &EditPlan) -> Result<Option<EditReceipt>, ExecutionError> {
-    if plan.request_id.0.is_empty() {
+/// A committed request answers its original receipt through the engine's own canonical replay:
+/// the plan is resubmitted via [`Session::sdk`]'s edit builder with its request id, and the
+/// engine's commit pipeline (`crates/engine/src/sdk.rs`, `publish`) dedups the request **before**
+/// the baseline check — so a retry at any later revision answers the stored receipt with the
+/// engine's own fingerprint, warnings and dirty spans, a different intent under a committed id is
+/// refused, and nothing is ever edited twice.
+fn replay_if_committed(session: &mut Session, plan: &EditPlan) -> Result<Option<EditReceipt>, ExecutionError> {
+    if plan.request_id.0.is_empty() || !session.sdk_receipts.contains_key(&plan.request_id) {
         return Ok(None);
     }
-    let Some(stored) = session.sdk_receipts.get(&plan.request_id) else {
-        return Ok(None);
-    };
-    let fingerprint = plan_fingerprint(plan)?;
-    if stored.receipt.fingerprint != fingerprint {
-        return Err(ExecutionError::RequestConflict { request_id: plan.request_id.0.clone() });
+    let mut sdk = session.sdk();
+    let mut builder = sdk.edit().request(plan.request_id.clone()).baseline(plan.expected_revision).target(plan.target.clone());
+    for op in &plan.operations {
+        builder = match op {
+            Operation::Multiply { range, channels, factor, overwrite } => builder.multiply(*range, *channels, *factor, *overwrite),
+            Operation::WriteKeys { keys, overwrite } => builder.write_keys(keys.clone(), *overwrite),
+        };
     }
-    Ok(Some(replay_receipt_from(&stored.receipt, &plan.target, &plan.operations)))
-}
-
-/// The engine's intent digest of one plan (the same `plan::fingerprint` the commit pipeline
-/// computes over the plan target and operations).
-fn plan_fingerprint(plan: &EditPlan) -> Result<String, ExecutionError> {
-    if !plan.target.instance.is_root() {
-        return Err(ExecutionError::Sdk {
-            code: ErrorCode::UnsupportedMapping,
-            message: "nested instance paths are not resolved yet; target the composition's own layer".to_string(),
-        });
-    }
-    let target =
-        engine_plan::PlanTarget { comp: ItemId(plan.target.comp.get()), layer: DocLayerId(plan.target.layer.get()), property: plan.target.property.get() };
-    let ops: Vec<engine_plan::PlanOp> = plan.operations.iter().cloned().map(engine_plan::PlanOp::from).collect();
-    Ok(engine_plan::fingerprint(&target, &ops))
-}
-
-/// The structural warnings a replayed receipt carries: the same two the commit pipeline answers
-/// for the same operations (`crates/engine/src/sdk.rs`, `warnings_for`), so a replay is identical
-/// to the receipt the first submission published.
-fn replay_warnings(ops: &[Operation]) -> Vec<effectcraft_contracts::receipt::Warning> {
-    use effectcraft_contracts::receipt::Warning;
-    let mut warnings = vec![];
-    if ops.iter().any(|o| matches!(o, Operation::WriteKeys { .. })) {
-        warnings.push(Warning {
-            code: "neighbor-interpolation".into(),
-            message: "grouped key writes can change the interpolation of neighbouring segments; the affected pixel range is not bounded".into(),
-        });
-    }
-    if ops.iter().any(|o| matches!(o, Operation::Multiply { .. })) {
-        warnings.push(Warning {
-            code: "cross-frame-effects".into(),
-            message: "effects that sample across frames may spread the pixel impact one frame past the listed ranges".into(),
-        });
-    }
-    warnings
-}
-
-/// The typed surface's answer to a replayed request: the receipt the original commit published,
-/// rebuilt from the engine's stored receipt exactly as the runtime's own replay answers it
-/// (`crates/engine/src/sdk.rs`, `replay_receipt`; the history label mirrors its `EDIT_LABEL`).
-fn replay_receipt_from(stored: &engine_plan::Receipt, target: &Target, ops: &[Operation]) -> EditReceipt {
-    EditReceipt {
-        request_id: RequestId::new(stored.request.clone()),
-        status: if stored.changed { EditStatus::Applied } else { EditStatus::NoOp },
-        before: Revision::new(stored.before),
-        after: Revision::new(stored.after),
-        changes: if stored.changed {
-            vec![AppliedChange { target: target.clone(), operations: stored.changed_operations, keys_written: stored.keys_written }]
-        } else {
-            vec![]
-        },
-        dirty_spans: None,
-        undo: if stored.changed { Some(UndoRef { state: format!("rev-{}", stored.after), label: "SDK Edit".to_string() }) } else { None },
-        warnings: replay_warnings(ops),
-        error: None,
+    match builder.commit() {
+        Ok(receipt) => Ok(Some(receipt)),
+        Err(err) if err.code == ErrorCode::RequestConflict => Err(ExecutionError::RequestConflict { request_id: plan.request_id.0.clone() }),
+        Err(err) => Err(ExecutionError::from(err)),
     }
 }
 
@@ -575,44 +526,85 @@ impl SkillComparison {
     }
 }
 
-/// Save the record only inside the policy's write roots (the task's authorized output scope): a
-/// path outside every root is refused and nothing is written.
+/// Save the record only inside the policy's write roots (the task's authorized output scope): the
+/// engine's own [`Confinement`] decides — every symlink on the write path must resolve inside the
+/// roots, so a dangling link whose target a write would create outside is refused — and a path
+/// outside every root (or a non-UTF-8 path, or no roots at all) writes nothing.
 pub fn save_record_checked(record: &TaskRecord, path: &Path, policy: &ExecutionPolicy) -> Result<(), ExecutionError> {
-    if !inside_roots(path, &policy.write_roots) {
-        return Err(ExecutionError::WriteOutsideRoots { path: path.display().to_string() });
+    let outside = || ExecutionError::WriteOutsideRoots { path: path.display().to_string() };
+    if policy.write_roots.is_empty() {
+        return Err(outside());
     }
-    record.save_json(path).map_err(|e| ExecutionError::Record(e.to_string()))
-}
-
-/// Whether `path` stays inside one of `roots`: an existing path is canonicalized; a path that
-/// does not exist yet is judged through its (canonicalized) parent directory.
-fn inside_roots(path: &Path, roots: &[PathBuf]) -> bool {
-    let candidate = if path.exists() {
-        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-    } else {
-        match path.parent().map(Path::to_path_buf).and_then(|parent| parent.canonicalize().ok()) {
-            Some(parent) => parent.join(path.file_name().map_or(std::ffi::OsStr::new(""), |name| name)),
-            None => path.to_path_buf(),
-        }
+    let Some(path_str) = path.to_str() else {
+        return Err(outside());
     };
-    roots.iter().any(|root| {
-        let root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        candidate.starts_with(root)
-    })
+    let confinement = Confinement::new(&[], &policy.write_roots).map_err(|_| outside())?;
+    confinement.check(path_str, Access::Write).map_err(|_| outside())?;
+    record.save_json(path).map_err(|e| ExecutionError::Record(e.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A minimal record: `save_record_checked` only serializes it, the fields never matter here.
+    fn record() -> TaskRecord {
+        TaskRecord {
+            task_id: "t1".to_string(),
+            goal: "g".to_string(),
+            target: "tg".to_string(),
+            scope: TaskScope::default(),
+            constraints: vec![],
+            budgets: TaskBudgets::default(),
+            media_versions: vec![],
+            project_epoch: ProjectEpoch::new(1),
+            before_revision: Revision::new(0),
+            after_revision: Revision::new(0),
+            skill_lock: SkillLockfile::default(),
+            plans: vec![],
+            previews: vec![],
+            receipts: vec![],
+            evidence_refs: vec![],
+            cost_metrics: CostMetrics::default(),
+        }
+    }
+
     #[test]
-    fn inside_roots_judges_existing_and_pending_paths_alike() {
+    fn save_record_checked_writes_inside_roots_and_refuses_outside() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let roots = vec![dir.path().to_path_buf()];
+        let other = tempfile::tempdir().expect("other dir");
+        let record = record();
+        let policy = ExecutionPolicy { write_roots: vec![dir.path().to_path_buf()], ..Default::default() };
+        // Inside the root: saved, and the file is really there.
         let inside = dir.path().join("record.json");
-        assert!(inside_roots(&inside, &roots), "a path in the root is allowed");
-        let outside = std::env::temp_dir().join("effectcraft-harness-outside-test/record.json");
-        assert!(!inside_roots(&outside, &roots), "a path outside every root is refused");
-        assert!(!inside_roots(&inside, &[]), "no roots refuse every file output");
+        save_record_checked(&record, &inside, &policy).expect("a path in the root is saved");
+        assert!(inside.is_file(), "the record was written");
+        // Outside every root: refused, and nothing is written.
+        let outside = other.path().join("record.json");
+        let err = save_record_checked(&record, &outside, &policy).expect_err("a path outside every root is refused");
+        assert!(matches!(err, ExecutionError::WriteOutsideRoots { .. }), "got {err:?}");
+        assert!(!outside.exists(), "nothing was written outside the roots");
+        // No roots at all refuse every file output.
+        let err = save_record_checked(&record, &inside, &ExecutionPolicy::default()).expect_err("no roots refuse every file output");
+        assert!(matches!(err, ExecutionError::WriteOutsideRoots { .. }), "got {err:?}");
+    }
+
+    /// A dangling symlink inside a write root pointing outside is refused: the write would create
+    /// the link's target outside the roots, and no target file is created.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_inside_a_write_root_is_refused() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let write = base.path().join("out");
+        let outside = base.path().join("elsewhere");
+        std::fs::create_dir_all(&write).expect("write root");
+        std::fs::create_dir_all(&outside).expect("outside dir");
+        let victim = outside.join("victim.json");
+        std::os::unix::fs::symlink(&victim, write.join("record.json")).expect("dangling link");
+        let path = write.join("record.json");
+        let policy = ExecutionPolicy { write_roots: vec![write], ..Default::default() };
+        let err = save_record_checked(&record(), &path, &policy).expect_err("the dangling link is refused");
+        assert!(matches!(err, ExecutionError::WriteOutsideRoots { .. }), "got {err:?}");
+        assert!(!victim.exists(), "no target file was created outside the roots");
     }
 }
