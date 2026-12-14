@@ -33,14 +33,19 @@ use effectcraft_render::{EvalCtx, RenderOpts};
 use serde_json::{Value, json};
 
 use crate::error::ServerError;
-use crate::frame::{PresentedFrame, render_frame};
-use crate::pick::{Candidate, PickRequest, PickResult, pick};
+use crate::frame::{PresentedFrame, isolated_layer_alpha, render_frame};
+use crate::pick::{Candidate, PickRequest, PickResult, WritableProp, pick, writable_props};
 use crate::playback::PlaybackState;
 use crate::selection::{SelectionStore, frame_to_wire, objects_from_candidates, selection_to_wire};
 
 /// The largest single message the server accepts or sends (a 4K RGBA8 frame is ~33 MB; this bounds
 /// a hostile length prefix without capping real frames).
 const MAX_MSG: usize = 256 * 1024 * 1024;
+
+/// The cap on live bearer tokens: every `viewer.open` adds one and earlier ones stay valid (a
+/// second viewer tab or a reconnect must not invalidate an already-open tab), the **oldest**
+/// evicted past this cap so a reconnect storm cannot grow the set without bound.
+const MAX_TOKENS: usize = 32;
 
 /// Lock a mutex, recovering a poisoned guard rather than panicking (a panicking sibling thread must
 /// not take the whole server down; AGENTS.md: non-test code never panics).
@@ -108,11 +113,14 @@ pub struct ServerConfig {
     pub allowed_origins: Vec<String>,
 }
 
-/// The shared state every connection and the render worker see: the live session, the current
-/// token, the playback controller, the latest presented frame and the shared selections.
+/// The shared state every connection and the render worker see: the live session, the live token
+/// set, the playback controller, the latest presented frame and the shared selections.
 struct ServerState {
     session: Mutex<Session>,
-    token: Mutex<String>,
+    /// The live bearer tokens, oldest first: `viewer.open` issues a fresh one and keeps the
+    /// earlier ones valid (a reopen — a second viewer tab or a reconnect — must not log out an
+    /// already-open tab), evicting the oldest past [`MAX_TOKENS`].
+    tokens: Mutex<Vec<String>>,
     config: ServerConfig,
     url: String,
     playback: Mutex<PlaybackState>,
@@ -124,7 +132,7 @@ impl ServerState {
     fn new(session: Session, config: ServerConfig, url: String) -> Self {
         ServerState {
             session: Mutex::new(session),
-            token: Mutex::new(gen_token()),
+            tokens: Mutex::new(vec![gen_token()]),
             config,
             url,
             playback: Mutex::new(PlaybackState::default()),
@@ -133,14 +141,22 @@ impl ServerState {
         }
     }
 
+    /// Issue a fresh token and add it to the live set: earlier tokens stay valid (D02-01 audit
+    /// fix: a second `viewer.open` from another tab or a reconnect never invalidates an
+    /// already-open tab's token), the oldest evicted past [`MAX_TOKENS`].
     fn issue_token(&self) -> String {
         let t = gen_token();
-        *lock(&self.token) = t.clone();
+        let mut tokens = lock(&self.tokens);
+        tokens.push(t.clone());
+        let excess = tokens.len().saturating_sub(MAX_TOKENS);
+        if excess > 0 {
+            tokens.drain(..excess);
+        }
         t
     }
 
     fn has_token(&self, t: &str) -> bool {
-        !t.is_empty() && *lock(&self.token) == t
+        !t.is_empty() && lock(&self.tokens).iter().any(|v| v == t)
     }
 
     fn url(&self) -> &str {
@@ -361,8 +377,11 @@ fn route_pick(params: &Value, state: &Arc<ServerState>) -> Result<HandlerOutput,
     // Full-resolution pixels for transparent-hole detection: picking precision is never limited by
     // the playback proxy scale.
     let img = g.render(pid, tick, RenderOpts { scale: 1.0, backend: effectcraft_engine::render::Backend::Auto, ..Default::default() });
-    let result = pick(&ectx, &req, Some(&img));
-    Ok(HandlerOutput::Json(pick_result_wire(&result)))
+    // The per-layer isolated alpha probe (D02-04): a mask hole or transparent pixel on a front
+    // layer is an alpha hole even when an opaque layer behind fills the composited picture in.
+    let probe = |lid: effectcraft_project::LayerId, cpt: [f64; 2]| isolated_layer_alpha(&g, pid, tick, lid, cpt);
+    let result = pick(&ectx, &req, Some(&img), Some(&probe));
+    Ok(HandlerOutput::Json(pick_result_wire(&result, comp_ref)))
 }
 
 fn route_selection_get(params: &Value, state: &Arc<ServerState>) -> Result<HandlerOutput, ServerError> {
@@ -389,7 +408,10 @@ fn route_selection_share(params: &Value, state: &Arc<ServerState>) -> Result<Han
     let tick = comp_ref.frame_rate.tick_of(frame.0);
     let ectx = EvalCtx::new(project, pid, comp_ref, tick);
     let img = g.render(pid, tick, RenderOpts { scale: 1.0, backend: effectcraft_engine::render::Backend::Auto, ..Default::default() });
-    let result = pick(&ectx, &req, Some(&img));
+    // The same per-layer isolated alpha probe as `viewer.pick`: the shared candidates resolve
+    // holes on front layers over opaque backgrounds identically.
+    let probe = |lid: effectcraft_project::LayerId, cpt: [f64; 2]| isolated_layer_alpha(&g, pid, tick, lid, cpt);
+    let result = pick(&ectx, &req, Some(&img), Some(&probe));
     let objects = objects_from_candidates(&result.candidates, req.point);
     let sel = SelectionRef {
         id: String::new(),
@@ -479,16 +501,19 @@ fn pick_request_from(params: &Value) -> Result<PickRequest, ServerError> {
     Ok(PickRequest { point, rect, cycle: params.get("cycle").and_then(Value::as_u64).unwrap_or(0) as usize })
 }
 
-fn pick_result_wire(result: &PickResult) -> Value {
+fn pick_result_wire(result: &PickResult, comp: &effectcraft_project::Comp) -> Value {
+    // Each candidate also carries its writable leaf properties (D02-04): the caller gets the
+    // candidate count **and** every candidate's inspector leaves straight from `viewer.pick`.
+    let props = |lid: u64| comp.layer(effectcraft_project::LayerId(lid)).map_or_else(Vec::new, |l| writable_props(l).iter().map(prop_wire).collect::<Vec<_>>());
     json!({
         "count": result.count,
         "ambiguous": result.ambiguous,
-        "highlighted": result.highlighted.as_ref().map(candidate_wire),
-        "candidates": result.candidates.iter().map(candidate_wire).collect::<Vec<_>>(),
+        "highlighted": result.highlighted.as_ref().map(|c| candidate_wire(c, &props(c.layer.0))),
+        "candidates": result.candidates.iter().map(|c| candidate_wire(c, &props(c.layer.0))).collect::<Vec<_>>(),
     })
 }
 
-fn candidate_wire(c: &Candidate) -> Value {
+fn candidate_wire(c: &Candidate, leaves: &[Value]) -> Value {
     json!({
         "layer": dec(c.layer.0),
         "name": c.name,
@@ -496,9 +521,23 @@ fn candidate_wire(c: &Candidate) -> Value {
         "basis": serde_json::to_value(c.basis).unwrap_or(Value::Null),
         "locked": c.locked,
         "writable": c.writable,
+        "writableProps": leaves,
         "depth": c.depth,
         "ambiguous": c.ambiguous,
         "footageSeedOnly": c.footage_seed_only,
+    })
+}
+
+/// One writable leaf property on the wire: the property uid as a decimal string (the web
+/// boundary's exact-integer encoding), the match id, the value kind, the uid path and whether the
+/// leaf is editable (a locked layer's leaves are all `writable: false`, D02-04).
+fn prop_wire(p: &WritableProp) -> Value {
+    json!({
+        "property": dec(p.property.0),
+        "matchId": p.match_id,
+        "kind": p.kind,
+        "path": p.path,
+        "writable": p.writable,
     })
 }
 

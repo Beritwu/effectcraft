@@ -45,8 +45,8 @@ pub mod selection;
 pub mod server;
 
 pub use error::{MapError, ViewerError};
-pub use frame::{PresentedFrame, render_frame};
+pub use frame::{PresentedFrame, isolated_layer_alpha, render_frame};
 pub use geom::{FrameScope, ViewTransform};
-pub use pick::{Basis, Candidate, PickRequest, PickResult, WritableProp, pick_point, pick_rect, reverse_lookup, writable_props};
+pub use pick::{Basis, Candidate, LayerAlphaProbe, PickRequest, PickResult, WritableProp, pick, pick_point, pick_rect, reverse_lookup, writable_props};
 pub use playback::PlaybackState;
 pub use selection::SelectionStore;

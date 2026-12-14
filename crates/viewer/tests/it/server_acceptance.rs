@@ -124,6 +124,96 @@ fn a08_unauthorized_origin_token_route_and_cross_session_are_refused() {
     server.shutdown();
 }
 
+/// A08: a reopen — a second viewer tab or a reconnect — issues a fresh token **without**
+/// invalidating the already-open tab's token; empty, missing and evicted tokens stay refused
+/// (the live set is capped, oldest first).
+#[test]
+fn a08_reopen_keeps_earlier_tokens_valid() {
+    let (s, _halo) = support::halo_session();
+    let server = ViewerServer::start(s, ServerConfig::default()).expect("start");
+    let addr = server.local_addr();
+    let origin = format!("http://127.0.0.1:{}", addr.port());
+
+    let mut c = ViewerClient::connect(addr).expect("connect");
+    let open = c.call("viewer.open", json!({}), &origin).expect("open");
+    let token1 = open["token"].as_str().expect("token1").to_string();
+    c.set_token(&token1);
+
+    // A second viewer tab opens: a distinct token is issued.
+    let open2 = c.call("viewer.open", json!({}), &origin).expect("open2");
+    let token2 = open2["token"].as_str().expect("token2").to_string();
+    assert_ne!(token1, token2, "each open issues a fresh token");
+
+    // The first tab's token remains valid after the second open (it was not overwritten).
+    let r = c.call("viewer.state", json!({}), &origin).expect("state with token1");
+    assert!(!support::is_error(&r), "token1 is still valid after the reopen: {r}");
+    c.set_token(&token2);
+    let r = c.call("viewer.state", json!({}), &origin).expect("state with token2");
+    assert!(!support::is_error(&r), "token2 is valid: {r}");
+
+    // An empty token is refused.
+    let mut empty = ViewerClient::connect(addr).expect("connect");
+    empty.set_token("");
+    let r = empty.call("viewer.state", json!({}), &origin).expect("resp");
+    assert!(support::is_error(&r), "an empty token is refused: {r}");
+
+    // Eviction is bounded: past the cap the oldest token is refused while the newest still works.
+    let mut last = String::new();
+    for _ in 0..33 {
+        let o = c.call("viewer.open", json!({}), &origin).expect("open");
+        last = o["token"].as_str().expect("token").to_string();
+    }
+    c.set_token(&token1);
+    let r = c.call("viewer.state", json!({}), &origin).expect("resp");
+    assert!(support::is_error(&r), "the evicted oldest token is refused: {r}");
+    c.set_token(&last);
+    let r = c.call("viewer.state", json!({}), &origin).expect("resp");
+    assert!(!support::is_error(&r), "the newest token still works after eviction: {r}");
+    server.shutdown();
+}
+
+/// D02-04: `viewer.pick` carries each candidate's writable leaf properties on the wire
+/// (`writableProps`: property uid as a decimal string, match id, kind, path, editability) — an
+/// unlocked halo's transform leaves are writable, a locked layer's leaves are all read-only.
+#[test]
+fn a08_pick_exposes_writable_props_per_candidate() {
+    let (mut s, halo) = support::halo_session();
+    // Lock the background before the server starts (the viewer surface itself is read-only).
+    s.execute("layer.setSwitch", json!({"layers": [halo.background.0], "switch": "lock", "value": true})).expect("lock the background");
+    let server = ViewerServer::start(s, ServerConfig::default()).expect("start");
+    let addr = server.local_addr();
+    let origin = format!("http://127.0.0.1:{}", addr.port());
+
+    let mut c = ViewerClient::connect(addr).expect("connect");
+    let open = c.call("viewer.open", json!({}), &origin).expect("open");
+    c.set_token(open["token"].as_str().expect("token"));
+
+    // The overlap point: the same-named halos carry their writable leaves on every candidate.
+    let pick = c.call("viewer.pick", json!({"frame": 126, "point": [1100, 450], "comp": halo.comp.0.to_string()}), &origin).expect("pick");
+    assert!(!support::is_error(&pick), "pick succeeded: {pick}");
+    let cands = pick["candidates"].as_array().expect("candidates");
+    let halo_c = cands.iter().find(|x| x["name"] == json!("Halo")).expect("a halo is a candidate");
+    let leaves = halo_c["writableProps"].as_array().expect("writableProps rides on the candidate");
+    assert!(!leaves.is_empty(), "the halo carries its writable leaves");
+    for m in ["scale", "position"] {
+        let p = leaves.iter().find(|x| x["matchId"] == json!(m)).unwrap_or_else(|| panic!("`{m}` is listed: {leaves:?}"));
+        assert_eq!(p["writable"], json!(true), "an unlocked halo's `{m}` is writable");
+        assert!(p["property"].as_str().is_some_and(|s| !s.is_empty()), "the property uid is a decimal string");
+        assert!(p["kind"].as_str().is_some_and(|s| !s.is_empty()), "the leaf names its kind");
+        assert!(p["path"].is_string(), "the leaf names its uid path");
+    }
+
+    // The corner: the locked background's leaves are all read-only.
+    let corner = c.call("viewer.pick", json!({"frame": 126, "point": [40, 40], "comp": halo.comp.0.to_string()}), &origin).expect("pick corner");
+    assert!(!support::is_error(&corner), "corner pick succeeded: {corner}");
+    let bg = corner["candidates"].as_array().expect("candidates").iter().find(|x| x["name"] == json!("Background")).expect("the background");
+    assert_eq!(bg["locked"], json!(true), "the background is locked");
+    let bg_leaves = bg["writableProps"].as_array().expect("writableProps on the locked layer");
+    assert!(!bg_leaves.is_empty(), "the locked layer still lists its leaves");
+    assert!(bg_leaves.iter().all(|x| x["writable"] == json!(false)), "a locked layer's leaves are all read-only: {bg_leaves:?}");
+    server.shutdown();
+}
+
 /// A08: a headless render started in the background keeps going after the page closes, and a
 /// reconnect reads the live revision and the frame it produced.
 #[test]

@@ -17,6 +17,8 @@ use effectcraft_contracts::time::CompFrame;
 use effectcraft_engine::Session;
 use effectcraft_engine::raster::Image;
 use effectcraft_engine::render::RenderOpts;
+use effectcraft_render::{Backend, EvalCtx};
+use effectcraft_time::Tick;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ViewerError;
@@ -108,6 +110,37 @@ pub fn render_frame(session: &Session, comp: CompId, requested: CompFrame, proxy
 /// A deterministic frame id naming the session, comp, shown frame and revision it belongs to.
 fn frame_id(session: &SessionId, comp: CompId, frame: CompFrame, revision: u64) -> String {
     format!("view-{}-{}-{}-{}", session.0, comp.0, frame.0, revision)
+}
+
+/// The per-layer isolated alpha probe (D02-04): `layer`'s own straight alpha at the comp point
+/// `cpt`, rendered **alone** through the session's renderer — its source, masks and effects, with
+/// nothing composited behind — at full resolution. This is what lets a pick see a transparent
+/// hole on a front layer (a Subtract mask hole, a transparent footage region) even when an opaque
+/// layer renders behind it and the composited picture is opaque there.
+///
+/// `None` when the comp or the layer cannot be addressed, the layer has no pixels at this time,
+/// or its layer matrix cannot map `cpt` back (a degenerate matrix): the caller then falls back to
+/// the composited frame's alpha, never to a guess.
+pub fn isolated_layer_alpha(
+    session: &Session,
+    comp: effectcraft_project::ItemId,
+    tick: Tick,
+    layer: effectcraft_project::LayerId,
+    cpt: [f64; 2],
+) -> Option<f64> {
+    let project = &session.project;
+    let comp_ref = project.comp(comp)?;
+    let l = comp_ref.layer(layer)?;
+    let ectx = EvalCtx::new(project, comp, comp_ref, tick);
+    let opts = RenderOpts { scale: 1.0, backend: Backend::Auto, ..Default::default() };
+    // The layer's own buffer after source → masks → effects (the renderer's `layer_content`, the
+    // same pixels sampleImage reads), from the session's footage host and layer cache.
+    let buf = session.renderer(opts).layer_content(&ectx, l)?;
+    // The buffer is in comp space for 2D shapes with comp-space effects, otherwise in layer
+    // space (the same split the effect host applies); map the comp point into it accordingly.
+    let lp = if ectx.effects_in_comp(l) { cpt } else { crate::geom::comp_to_layer(&ectx, l, cpt).ok()? };
+    let (px, py) = buf.to_px(lp);
+    Some(buf.img.sample_bilinear_clamped(px, py)[3] as f64)
 }
 
 /// The project's output colour space name (sRGB unless the project says otherwise).

@@ -7,7 +7,7 @@ use effectcraft_contracts::ids::{CompId, Revision};
 use effectcraft_contracts::refs::{SelectedObject, SelectionRef};
 use effectcraft_contracts::time::{CompFrame, CompFrameRange};
 use effectcraft_render::{EvalCtx, RenderOpts};
-use effectcraft_viewer::frame::render_frame;
+use effectcraft_viewer::frame::{isolated_layer_alpha, render_frame};
 use effectcraft_viewer::geom::{ViewTransform, check_frame};
 use effectcraft_viewer::pick::{Basis, PickRequest, comp_bbox, pick, pick_point, pick_rect, reverse_lookup, writable_props};
 use effectcraft_viewer::playback::PlaybackState;
@@ -115,7 +115,7 @@ fn a03_overlapping_same_name_halos_are_distinct_ambiguous_candidates() {
     let comp = s.project.comp(halo.comp).expect("comp");
     let ectx = EvalCtx::new(&s.project, halo.comp, comp, support::tick_of(126));
     let point = overlap_center(&ectx, halo.halo_a, halo.halo_b);
-    let cands = pick_point(&ectx, point, None);
+    let cands = pick_point(&ectx, point, None, None);
     let halos: Vec<_> = cands.iter().filter(|c| c.name == "Halo").collect();
     assert_eq!(halos.len(), 2, "both halos are candidates: {cands:?}");
     assert_ne!(halos[0].layer, halos[1].layer, "the same-named halos carry distinct ids");
@@ -136,7 +136,7 @@ fn a03_locked_foreground_is_read_only() {
     let lfg = comp.layer(halo.foreground).expect("foreground");
     let bb = comp_bbox(&ectx, lfg).expect("foreground bbox");
     let pt = [bb[0] + bb[2] / 2.0, bb[1] + bb[3] / 2.0];
-    let cands = pick_point(&ectx, pt, None);
+    let cands = pick_point(&ectx, pt, None, None);
     let fg = cands.iter().find(|c| c.layer.0 == halo.foreground.0).expect("the foreground is a candidate");
     assert!(fg.locked, "the foreground is locked");
     assert!(!fg.writable, "a locked layer is read-only");
@@ -148,7 +148,7 @@ fn a03_a_point_off_every_halo_is_the_background_alone() {
     let (s, halo) = support::halo_session();
     let comp = s.project.comp(halo.comp).expect("comp");
     let ectx = EvalCtx::new(&s.project, halo.comp, comp, support::tick_of(126));
-    let cands = pick_point(&ectx, [40.0, 40.0], None);
+    let cands = pick_point(&ectx, [40.0, 40.0], None, None);
     assert_eq!(cands.len(), 1, "only the background is under the corner: {cands:?}");
     assert_eq!(cands[0].layer.0, halo.background.0);
     assert!(!cands[0].ambiguous);
@@ -167,7 +167,7 @@ fn a03_marquee_selects_both_halos() {
     let x1 = (ba[0] + ba[2]).max(bb[0] + bb[2]);
     let y1 = (ba[1] + ba[3]).max(bb[1] + bb[3]);
     let rect = [x0, y0, x1 - x0, y1 - y0];
-    let cands = pick_rect(&ectx, rect, None);
+    let cands = pick_rect(&ectx, rect, None, None);
     let ids: Vec<u64> = cands.iter().map(|c| c.layer.0).collect();
     assert!(ids.contains(&halo.halo_a.0) && ids.contains(&halo.halo_b.0), "the marquee selects both halos: {ids:?}");
 }
@@ -179,7 +179,7 @@ fn a03_highlight_cycles_through_the_candidates() {
     let comp = s.project.comp(halo.comp).expect("comp");
     let ectx = EvalCtx::new(&s.project, halo.comp, comp, support::tick_of(126));
     let point = overlap_center(&ectx, halo.halo_a, halo.halo_b);
-    let at = |cycle: usize| pick(&ectx, &PickRequest { point: Some(point), rect: None, cycle }, None);
+    let at = |cycle: usize| pick(&ectx, &PickRequest { point: Some(point), rect: None, cycle }, None, None);
     let first = at(0);
     let second = at(1);
     assert!(first.count >= 2, "the overlap has several candidates");
@@ -202,7 +202,7 @@ fn a03_identity_is_consistent_across_views() {
         let tf = ViewTransform { zoom, dpr: 1.0, pan: [0.0; 2], viewport: [1280.0, 720.0], par: 1.0 };
         let screen = tf.comp_to_screen(fr, point).expect("forward");
         let back = tf.screen_to_comp(fr, &scope, screen).expect("current").expect("on picture");
-        pick_point(&ectx, back, None).into_iter().find(|c| c.basis.claims()).map(|c| c.layer)
+        pick_point(&ectx, back, None, None).into_iter().find(|c| c.basis.claims()).map(|c| c.layer)
     };
     let at_1x = top_at(1.0);
     let at_2_5x = top_at(2.5);
@@ -255,10 +255,50 @@ fn a03_a_transparent_hole_is_not_claimed_by_a_halo() {
     if px < img.width && py < img.height {
         img.set(px, py, [1.0, 1.0, 1.0, 0.0]);
     }
-    let cands = pick_point(&ectx, point, Some(&img));
+    let cands = pick_point(&ectx, point, Some(&img), None);
     let halo_claims = cands.iter().filter(|c| c.layer.0 == halo.halo_a.0 || c.layer.0 == halo.halo_b.0).filter(|c| c.basis.claims()).count();
     assert_eq!(halo_claims, 0, "the transparent hole is not attributed to a halo");
     assert!(cands.iter().any(|c| c.basis == Basis::AlphaHole), "the transparent region is detected as an alpha hole");
+}
+
+/// A03/D02-04: a subtractive mask hole on a front solid layer placed directly on top of the
+/// opaque background is that front layer's alpha hole: the real composited picture is opaque at
+/// the hole (the background fills it in, so the whole-frame alpha cannot see it), yet the click
+/// classifies the front layer as `AlphaHole` and `primary()` falls through to the layer behind.
+#[test]
+fn a03_a_subtractive_mask_hole_falls_through_to_the_layer_behind() {
+    let (mut s, halo) = support::halo_session();
+    let pid = halo.comp;
+    // A full-comp solid in front of every layer, with a subtractive mask hole near the corner
+    // (only the background is behind it there).
+    let made = s.execute("layer.newSolid", json!({"name": "Holed", "color": "#224488", "width": 1920, "height": 1080})).expect("the holed solid is created");
+    let holed = made["layer"].as_u64().expect("the new layer id");
+    // The solid is centred on the comp (layer space ≈ comp pixels): the hole rect is layer-space.
+    s.execute(
+        "mask.new",
+        json!({"layer": holed, "vertices": [[20.0, 20.0], [220.0, 20.0], [220.0, 220.0], [20.0, 220.0]], "closed": true, "mode": "Subtract"}),
+    )
+    .expect("the subtractive mask hole");
+    let comp = s.project.comp(pid).expect("comp");
+    let tick = support::tick_of(126);
+    let ectx = EvalCtx::new(&s.project, pid, comp, tick);
+    let point = [120.0, 120.0]; // inside the subtractive hole, over the background alone
+    // The real rendered composite is OPAQUE at the hole: the background layer behind fills it in,
+    // which is exactly why the whole-frame alpha check cannot see the hole.
+    let img = s.render(pid, tick, RenderOpts { scale: 1.0, backend: effectcraft_render::Backend::Auto, ..Default::default() });
+    let composited = img.get(i64::from(point[0] as u32), i64::from(point[1] as u32))[3] as f64;
+    assert!(composited >= 0.02, "the opaque background behind the hole makes the composite opaque (alpha {composited})");
+    // The per-layer isolated probe sees the hole: the front solid's own pixels are transparent there.
+    let probe = |lid: effectcraft_project::LayerId, cpt: [f64; 2]| isolated_layer_alpha(&s, pid, tick, lid, cpt);
+    let own = probe(effectcraft_project::LayerId(holed), point).expect("the holed layer probes");
+    assert!(own < 0.02, "the subtractive hole is transparent in the layer's own pixels (alpha {own})");
+    // The click classifies the front layer as an alpha hole; the background behind is primary.
+    let cands = pick_point(&ectx, point, Some(&img), Some(&probe));
+    let front = cands.iter().find(|c| c.layer.0 == holed).expect("the holed solid is a candidate");
+    assert_eq!(front.basis, Basis::AlphaHole, "the subtractive hole is the front layer's alpha hole, never a claim");
+    let result = pick(&ectx, &PickRequest { point: Some(point), rect: None, cycle: 0 }, Some(&img), Some(&probe));
+    let primary = result.primary().expect("something claims the point behind the hole");
+    assert_eq!(primary.layer.0, halo.background.0, "primary() falls through to the background behind the hole");
 }
 
 /// A03: a shape layer is pickable at its centre (the shape fill basis where the engine resolves it).
@@ -270,7 +310,7 @@ fn a03_a_shape_layer_is_pickable() {
     let layer = made["layer"].as_u64().expect("the new layer id");
     let comp = s.project.comp(halo.comp).expect("comp");
     let ectx = EvalCtx::new(&s.project, halo.comp, comp, support::tick_of(126));
-    let cands = pick_point(&ectx, [300.0, 850.0], None);
+    let cands = pick_point(&ectx, [300.0, 850.0], None, None);
     assert!(cands.iter().any(|c| c.layer.0 == layer), "the shape layer is a candidate at its centre: {cands:?}");
 }
 
@@ -284,10 +324,10 @@ fn a03_browsing_picking_and_selection_make_zero_undo_steps() {
     let ectx = EvalCtx::new(&s.project, halo.comp, comp, support::tick_of(126));
     let point = overlap_center(&ectx, halo.halo_a, halo.halo_b);
     // Browse, point-pick, marquee, highlight-cycle, then share and clear a selection — all reads.
-    let _ = pick_point(&ectx, point, None);
-    let _ = pick_rect(&ectx, [700.0, 150.0, 700.0, 450.0], None);
-    let _ = pick(&ectx, &PickRequest { point: Some(point), rect: None, cycle: 1 }, None);
-    let objects = objects_from_candidates(&pick_point(&ectx, point, None), Some(point));
+    let _ = pick_point(&ectx, point, None, None);
+    let _ = pick_rect(&ectx, [700.0, 150.0, 700.0, 450.0], None, None);
+    let _ = pick(&ectx, &PickRequest { point: Some(point), rect: None, cycle: 1 }, None, None);
+    let objects = objects_from_candidates(&pick_point(&ectx, point, None, None), Some(point));
     let sel = SelectionRef {
         id: String::new(),
         session: session_id.clone(),

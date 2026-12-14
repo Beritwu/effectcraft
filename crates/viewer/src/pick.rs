@@ -15,13 +15,25 @@ use effectcraft_contracts::ids::{LayerId as CLayerId, PropertyUid};
 use effectcraft_contracts::refs::{FrameRef, SelectedObject};
 use effectcraft_geom::vec2;
 use effectcraft_keyframe::{ShapePath, Value};
-use effectcraft_project::{Comp, GroupKind, Layer, LayerSource};
+use effectcraft_project::{Comp, GroupKind, Layer, LayerSource, MaskMode};
 use effectcraft_raster::Image;
 use effectcraft_render::EvalCtx;
 use effectcraft_time::Tick;
 use serde::{Deserialize, Serialize};
 
 use crate::geom::ViewTransform;
+
+/// The straight alpha below which a pixel — composited or per-layer — counts as a transparent
+/// hole that falls through to the layer behind (D02-04: "透明洞…禁止默认归给最上层").
+const HOLE_ALPHA: f64 = 0.02;
+
+/// A per-layer alpha probe (D02-04): the layer's own straight alpha at the comp point `cpt`,
+/// rendered **in isolation** (source → masks → effects, nothing composited behind), or `None`
+/// when the caller cannot probe (a portable build without a session, or a layer without pixels).
+/// A probed alpha below [`HOLE_ALPHA`] makes the layer a [`Basis::AlphaHole`] **even when an
+/// opaque layer renders behind it** — the composited frame's alpha alone cannot see a hole on a
+/// front layer then. The loopback server wires this to [`crate::frame::isolated_layer_alpha`].
+pub type LayerAlphaProbe<'a> = &'a dyn Fn(effectcraft_project::LayerId, [f64; 2]) -> Option<f64>;
 
 /// Why a candidate is listed for a point or box (the hit basis a person confirms, D02-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,11 +130,13 @@ impl PickResult {
 }
 
 /// Run a [`PickRequest`] against `ectx`: point or marquee pick, then highlight cycling over the
-/// ordered candidates. The result never edits the project (zero undo steps, D02-05).
-pub fn pick(ectx: &EvalCtx<'_>, req: &PickRequest, image: Option<&Image>) -> PickResult {
+/// ordered candidates. `image` is the presented frame's pixels and `probe` the per-layer isolated
+/// alpha probe, both for transparent-hole detection. The result never edits the project (zero undo
+/// steps, D02-05).
+pub fn pick(ectx: &EvalCtx<'_>, req: &PickRequest, image: Option<&Image>, probe: Option<LayerAlphaProbe>) -> PickResult {
     let candidates = match (req.point, req.rect) {
-        (Some(p), _) => pick_point(ectx, p, image),
-        (None, Some(r)) => pick_rect(ectx, r, image),
+        (Some(p), _) => pick_point(ectx, p, image, probe),
+        (None, Some(r)) => pick_rect(ectx, r, image, probe),
         (None, None) => vec![],
     };
     let count = candidates.len();
@@ -254,17 +268,47 @@ fn point_in_polygon(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
     inside
 }
 
-/// Whether `layer` has a mask covering the layer-space point `lp` (the mask coverage basis): the
-/// point is inside an enabled mask's path. (Mask mode is not modelled here; a caller that needs
-/// subtractive-mask holes reads them from the presented frame's alpha — see [`classify`].)
-fn mask_covers(ectx: &EvalCtx<'_>, layer: &Layer, lp: [f64; 2]) -> bool {
-    layer.masks().is_some_and(|masks| {
-        masks
-            .groups()
-            .filter(|g| g.enabled)
-            .filter_map(|g| g.get("path"))
-            .any(|pr| ectx.value(layer, pr).as_path().is_some_and(|sp| point_in_polygon(lp, &flatten_path(sp))))
-    })
+/// Whether `layer`'s masks cover the layer-space point `lp`, with the mask **mode** honoured
+/// exactly as the renderer applies them (`effectcraft_render::masks::apply`): the accumulator
+/// starts at 1.0 for a leading Subtract (it removes from an otherwise opaque layer) and 0.0
+/// otherwise, and every enabled closed mask combines by its mode — so a Subtract hole reports
+/// `false` even though the point is inside the mask's path. `None` when the layer has no enabled
+/// closed mask with a mode other than `None` (no mask basis applies). Feather is not modelled
+/// (binary per-mask coverage), the same approximation the point-in-mask basis always had.
+fn mask_coverage(ectx: &EvalCtx<'_>, layer: &Layer, lp: [f64; 2]) -> Option<bool> {
+    let masks = layer.masks()?;
+    let closed = |g: &effectcraft_project::PropGroup| matches!(ectx.group_value(layer, g, "path"), Some(Value::Path(sp)) if sp.closed);
+    let list: Vec<&effectcraft_project::PropGroup> =
+        masks.groups().filter(|g| g.enabled && closed(g) && matches!(g.kind, GroupKind::Mask { mode, .. } if mode != MaskMode::None)).collect();
+    if list.is_empty() {
+        return None;
+    }
+    let first_sub = matches!(list[0].kind, GroupKind::Mask { mode: MaskMode::Subtract, .. });
+    let mut acc = if first_sub { 1.0 } else { 0.0 };
+    let mut first = true;
+    for g in list {
+        let GroupKind::Mask { mode, inverted, .. } = g.kind else { continue };
+        let Some(Value::Path(sp)) = ectx.group_value(layer, g, "path") else { continue };
+        let mut cov = if point_in_polygon(lp, &flatten_path(&sp)) { 1.0 } else { 0.0 };
+        if inverted {
+            cov = 1.0 - cov;
+        }
+        let op = (ectx.f(layer, g, "opacity", 100.0) / 100.0).clamp(0.0, 1.0);
+        let c = cov * op;
+        // A leading Intersect/Darken covers like Add (the renderer's own first-mask rule).
+        let mode = if first && matches!(mode, MaskMode::Intersect | MaskMode::Darken) { MaskMode::Add } else { mode };
+        first = false;
+        acc = match mode {
+            MaskMode::Add => acc + c - acc * c,
+            MaskMode::Subtract => acc * (1.0 - c),
+            MaskMode::Intersect => acc * c,
+            MaskMode::Lighten => acc.max(c),
+            MaskMode::Darken => acc.min(c),
+            MaskMode::Difference => (acc - c).abs(),
+            MaskMode::None => acc,
+        };
+    }
+    Some(acc >= HOLE_ALPHA)
 }
 
 /// The layer's effect spread region in comp space (its effect-bounds domain projected), or `None`
@@ -286,15 +330,29 @@ fn effect_quad(ectx: &EvalCtx<'_>, layer: &Layer) -> Option<[[f64; 2]; 4]> {
 }
 
 /// Classify why `layer` is a candidate for the comp point `cpt` (layer-space `lp`), given the
-/// presented frame's pixels when the caller has them for transparent-hole detection.
-fn classify(ectx: &EvalCtx<'_>, layer: &Layer, cpt: [f64; 2], lp: [f64; 2], image: Option<&Image>) -> Basis {
+/// presented frame's pixels and the per-layer isolated alpha probe when the caller has them for
+/// transparent-hole detection.
+fn classify(ectx: &EvalCtx<'_>, layer: &Layer, cpt: [f64; 2], lp: [f64; 2], image: Option<&Image>, probe: Option<LayerAlphaProbe>) -> Basis {
+    // The layer's own mask coverage decides first: a Subtract (or Intersect) mask cuts a hole
+    // even where the composited picture is opaque — an opaque layer behind fills the hole in —
+    // so the whole-frame alpha alone cannot see it (D02-04 audit fix).
+    if let Some(covered) = mask_coverage(ectx, layer, lp) {
+        return match covered {
+            false => Basis::AlphaHole,
+            true if is_shape_fill(ectx, layer, lp) => Basis::Shape,
+            true => Basis::Mask,
+        };
+    }
     if is_shape_fill(ectx, layer, lp) {
         return Basis::Shape;
     }
-    if mask_covers(ectx, layer, lp) {
-        return Basis::Mask;
+    // No mask decides the point: the layer's **own** pixels, isolated from whatever renders
+    // behind it, decide a transparent hole; the composited frame is the fallback when no probe
+    // is wired (a portable pick without a session renderer).
+    if probe.is_some_and(|p| p(layer.id, cpt).is_some_and(|a| a < HOLE_ALPHA)) {
+        return Basis::AlphaHole;
     }
-    if image.is_some_and(|img| alpha_at(img, cpt) < 0.02) {
+    if image.is_some_and(|img| alpha_at(img, cpt) < HOLE_ALPHA) {
         return Basis::AlphaHole;
     }
     Basis::Bounds
@@ -317,11 +375,11 @@ fn alpha_at(img: &Image, cpt: [f64; 2]) -> f64 {
 }
 
 /// The candidates under a comp point, front to back (D02-04 point pick). `image` is the presented
-/// frame's pixels when the caller has them, for transparent-hole detection.
-pub fn pick_point(ectx: &EvalCtx<'_>, point: [f64; 2], image: Option<&Image>) -> Vec<Candidate> {
+/// frame's pixels and `probe` the per-layer isolated alpha probe, for transparent-hole detection.
+pub fn pick_point(ectx: &EvalCtx<'_>, point: [f64; 2], image: Option<&Image>, probe: Option<LayerAlphaProbe>) -> Vec<Candidate> {
     let mut out = vec![];
     for (depth, layer) in hit_testable(ectx.comp, ectx.time).into_iter().enumerate() {
-        let basis = match basis_for_point(ectx, layer, point, image) {
+        let basis = match basis_for_point(ectx, layer, point, image, probe) {
             Some(b) => b,
             None => continue,
         };
@@ -332,11 +390,11 @@ pub fn pick_point(ectx: &EvalCtx<'_>, point: [f64; 2], image: Option<&Image>) ->
 }
 
 /// The basis a point hits `layer` on, or `None` when the point misses it entirely.
-fn basis_for_point(ectx: &EvalCtx<'_>, layer: &Layer, point: [f64; 2], image: Option<&Image>) -> Option<Basis> {
+fn basis_for_point(ectx: &EvalCtx<'_>, layer: &Layer, point: [f64; 2], image: Option<&Image>, probe: Option<LayerAlphaProbe>) -> Option<Basis> {
     let quad = comp_quad(ectx, layer)?;
     if point_in_quad(point, &quad) {
         return Some(match crate::geom::comp_to_layer(ectx, layer, point) {
-            Ok(lp) => classify(ectx, layer, point, lp, image),
+            Ok(lp) => classify(ectx, layer, point, lp, image, probe),
             // A degenerate (singular) layer matrix cannot be addressed precisely: report the
             // bounding hit rather than guess a shape/mask basis.
             Err(_) => Basis::Bounds,
@@ -350,7 +408,7 @@ fn basis_for_point(ectx: &EvalCtx<'_>, layer: &Layer, point: [f64; 2], image: Op
 
 /// The candidates a marquee box `[x, y, w, h]` (comp pixels) touches, front to back (D02-04 box
 /// pick): every layer whose content quad intersects the box, or whose effect spread does.
-pub fn pick_rect(ectx: &EvalCtx<'_>, rect: [f64; 4], image: Option<&Image>) -> Vec<Candidate> {
+pub fn pick_rect(ectx: &EvalCtx<'_>, rect: [f64; 4], image: Option<&Image>, probe: Option<LayerAlphaProbe>) -> Vec<Candidate> {
     let (x, y, w, h) = (rect[0], rect[1], rect[2], rect[3]);
     let mut out = vec![];
     for (depth, layer) in hit_testable(ectx.comp, ectx.time).into_iter().enumerate() {
@@ -359,7 +417,7 @@ pub fn pick_rect(ectx: &EvalCtx<'_>, rect: [f64; 4], image: Option<&Image>) -> V
         let basis = if touches {
             let centre = [x + w / 2.0, y + h / 2.0];
             match crate::geom::comp_to_layer(ectx, layer, centre) {
-                Ok(lp) => classify(ectx, layer, centre, lp, image),
+                Ok(lp) => classify(ectx, layer, centre, lp, image, probe),
                 Err(_) => Basis::Bounds,
             }
         } else if effect_quad(ectx, layer).is_some_and(|eq| quad_intersects_box(&eq, x, y, w, h)) {
