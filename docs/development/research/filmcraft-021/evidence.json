@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "research_date": "2026-12-14",
+  "scope": "static source and dependency review; no native compilation or performance benchmark",
+  "effectcraft": {
+    "repository": "Beritwu/effectcraft",
+    "revision": "09ee0a8af0fc3c9a8d3b0a41b3744dd3a5293139",
+    "version": "0.26.0",
+    "filmcraft_pin": "e7345f6e04a9bb921c2613a6aa92d162edf39b3b"
+  },
+  "filmcraft_target": {
+    "repository": "storytold/filmcraft",
+    "revision": "b2853f13f27f3bafdaf96666f9c5f121bf98f7df",
+    "tag": "v0.21.1",
+    "commits_ahead": 156,
+    "changed_blob_paths": 411,
+    "tree_comparison_complete": true,
+    "compare_api_file_limit_observed": 300
+  },
+  "direct_crate_changes": [
+    {
+      "name": "filmcraft-codecs",
+      "files": [
+        {
+          "path": "crates/codecs/Cargo.toml",
+          "old": "330814675db7c33354907b51b38e674713a03aaf",
+          "new": "18246c77a2059ecfdae34b0639b7bc2938130286"
+        }
+      ]
+    },
+    {
+      "name": "filmcraft-media",
+      "files": []
+    },
+    {
+      "name": "filmcraft-frame",
+      "files": []
+    },
+    {
+      "name": "filmcraft-color",
+      "files": []
+    },
+    {
+      "name": "filmcraft-time",
+      "files": [
+        {
+          "path": "crates/time/Cargo.toml",
+          "old": "d12f8d308064c23bdf0e77b10d4c71c0e95b0c34",
+          "new": "36277e4a349c9975e56c738981a9e1efd9164b67"
+        },
+        {
+          "path": "crates/time/src/lib.rs",
+          "old": "95f7affa200ddf66454f4a85fa0c2701ec10a5a4",
+          "new": "8d24a2f582835de8d464f5a15a41f6cbc01997ce"
+        }
+      ]
+    },
+    {
+      "name": "filmcraft-interchange",
+      "files": [
+        {
+          "path": "crates/interchange/src/lib.rs",
+          "old": "a460e0ea313a7280de3944ffdfbfad93a7547983",
+          "new": "92bb60187770351d24ad920fc0bb9d5059621883"
+        },
+        {
+          "path": "crates/interchange/src/timeline_model.rs",
+          "old": "0a57a1a5e5121a904504aeb5cebff86db7c1eb2c",
+          "new": "2eb7d72f7cde5ea6b26f03e04b51e71e05a8580d"
+        }
+      ]
+    },
+    {
+      "name": "filmcraft-project",
+      "files": [
+        {
+          "path": "crates/project/src/graphic_design.rs",
+          "old": "b50a91d681e375bd310677cdf84f32dccc725b4c",
+          "new": "ebd43529cda9363ff0539074ef552da098f25060"
+        },
+        {
+          "path": "crates/project/src/item.rs",
+          "old": "5990e62ebba76adb6eec64824ae4907066325995",
+          "new": "0a360370efb3cb923b28059903dedf2adf70d603"
+        },
+        {
+          "path": "crates/project/src/lib.rs",
+          "old": "29b7611e99dab7cd5773fa28024f7ff980cf699c",
+          "new": "5cfde5cfe00bf56f3b400b6073a479b6ae9f1f99"
+        },
+        {
+          "path": "crates/project/src/source.rs",
+          "old": "768fe6052efdd767ee621030a03f7658fe969b78",
+          "new": "bb78e39e68acc73afad62fe00e061df9543489ea"
+        },
+        {
+          "path": "crates/project/src/script.rs",
+          "new": "8bda61df6551852bed689d8287e84658a51bbdf7"
+        }
+      ]
+    },
+    {
+      "name": "filmcraft-geom",
+      "files": []
+    }
+  ],
+  "shared_sources": {
+    "ec_media_group": "33be35625e252cc4f06aa375b3b428521faea37d",
+    "ec_ui_and_selected_formats": "842aedc3b7fdd1500d095ba4fd62a7b60e8b04da",
+    "filmcraft_0211_core": "a4db799563c9ccd7217e1731ec34c58f6ba57248",
+    "filmcraft_0211_schema": "33fb95c7189686cab2fc0a6dbc1882ce7237e2c2"
+  },
+  "existing_duplicate_shared_packages": [
+    "craft-exr",
+    "craft-xml"
+  ],
+  "key_checks": [
+    {
+      "name": "renderer_pool_4741_already_in_old_pin",
+      "status": "source_and_ancestry_confirmed",
+      "commit": "427992f1787eb4dafb2fb1f470795c472375b95d"
+    },
+    {
+      "name": "ec_h264_gpu_yuv420",
+      "status": "source_confirmed",
+      "path": "crates/export/src/pipeline.rs",
+      "symbol": "Cx::yuv420_frame"
+    },
+    {
+      "name": "ec_software_video_encoders",
+      "status": "source_confirmed",
+      "path": "crates/export/src/pipeline.rs",
+      "symbol": "describe_encoder"
+    },
+    {
+      "name": "ec_hevc_av1_8bit_intermediate_for_main10",
+      "status": "source_confirmed",
+      "path": "crates/export/src/hevc_av1.rs",
+      "symbol": "rgba_to_yuv420_bits"
+    },
+    {
+      "name": "ec_scopes_on_ui_thread",
+      "status": "source_confirmed",
+      "path": "crates/ui-egui/src/panels/scopes_panel.rs",
+      "symbol": "show"
+    },
+    {
+      "name": "new_script_enum_needs_ec_import_arm",
+      "status": "source_confirmed_not_compiled",
+      "old_path": "crates/interchange/src/import.rs",
+      "symbol": "source_of",
+      "new_upstream_path": "crates/project/src/item.rs"
+    },
+    {
+      "name": "gpu_backend_missing_in_standalone_fc_cli_default_build",
+      "status": "source_confirmed_not_built",
+      "path": "crates/gpu/src/export_renderer.rs",
+      "symbol": "ExportRenderer::new"
+    },
+    {
+      "name": "fc_h264_hardware_encoding_default_off",
+      "status": "source_confirmed",
+      "path": "crates/export/src/settings.rs"
+    },
+    {
+      "name": "fc_linux_nvenc_hevc_not_registered",
+      "status": "source_confirmed",
+      "path": "crates/platform/src/nvenc/export.rs",
+      "symbol": "factory"
+    },
+    {
+      "name": "ec_prores_4444_8bit_color_and_alpha_intermediate",
+      "status": "source_confirmed",
+      "path": "crates/export/src/encode.rs",
+      "symbol": "impl VideoEncoder for ProRes::encode"
+    }
+  ],
+  "calculated_not_measured": {
+    "frame_3840x2160": {
+      "rgba_f32_bytes": 132710400,
+      "rgba8_bytes": 33177600,
+      "yuv420p8_bytes": 12441600
+    },
+    "loudness_mix_48khz_stereo_f32_bytes_per_minute": 23040000
+  },
+  "validation": {
+    "static_source_review": true,
+    "feature_names_compared": true,
+    "current_craft_video_features_present_in_target": true,
+    "rust_compile_run": false,
+    "gpu_benchmark_run": false,
+    "windows_runtime_test_run": false,
+    "filmcraft_worker_integration_run": false
+  }
+}

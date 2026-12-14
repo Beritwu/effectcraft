@@ -37,6 +37,8 @@
 
 ## 专项研究
 
+- [FilmCraft 0.21.1 吸收研究](research/filmcraft-021/README.md) 核对现有能力、原生工作进程接线、透明母版与最终输出的高位深输入、示波器和导出效率。附[版本与源码证据](research/filmcraft-021/evidence.json)。接入与性能待运行验证。
+
 - [分层角色动画接入研究](research/character-rig/README.md) 记录 PSD 自动绑定、角色播放、配音和时间轴缓存的方案，附[互通原型与两轮测试数据](research/character-rig/probe/README.md)。产品接入待评估。
 
 ## 需求原文
