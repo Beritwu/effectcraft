@@ -256,12 +256,15 @@ impl Session {
         self.script_ui.project_epoch = self.script_ui.project_epoch.wrapping_add(1);
         // The typed SDK's project generation advances with the replacement: every reference an
         // earlier generation handed out (plan refs, receipts, selections) is refused from now on,
-        // even where ids collide (docs/development/CONTRACTS.md). Prepared plans are kept (they
-        // are bounded) so committing one answers the precise `WrongEpoch` refusal instead of an
-        // "unknown plan".
+        // even where ids collide (docs/development/CONTRACTS.md). `commit_preview` validates the
+        // reference's session and generation before the plan lookup, so an older-generation
+        // reference still answers the precise `WrongEpoch` refusal even with the store cleared.
         self.project_epoch = effectcraft_contracts::ids::ProjectEpoch::new(self.project_epoch.get().saturating_add(1));
         // A receipt belongs to the project it was committed in; a new project answers nothing.
         self.sdk_receipts.clear();
+        // A prepared plan belongs to the project it previewed; keeping it would pin its working
+        // copy allocations for the closed project's lifetime.
+        self.sdk_plans.clear();
         p.fix_next_id();
         let lost = upgrade_effects(&mut p);
         // The instances of the new project have identities of their own: no caller holds one yet.

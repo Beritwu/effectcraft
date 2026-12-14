@@ -250,6 +250,50 @@ fn project_replacement_and_foreign_sessions_invalidate_prepared_plans() {
     assert_eq!(err.code, ErrorCode::WrongEpoch, "the reference names the earlier generation");
     // The new project holds no trace of the old plan.
     assert!(s.sdk_receipts.is_empty(), "receipts never answer for another project");
+    assert!(s.sdk_plans.is_empty(), "prepared plans of the closed project do not linger");
+}
+
+/// D01-05 regression: the session/generation binding is validated before the plan lookup, so a
+/// reference from another *real* session — or from an earlier generation after a project
+/// replacement cleared the prepared-plan store — answers the precise `WrongEpoch` refusal instead
+/// of a generic "unknown plan".
+#[test]
+fn commit_preview_validates_session_and_epoch_before_the_plan_lookup() {
+    let (mut s1, target) = session_with_scale();
+    let edit_plan = multiply_plan(&s1, &target, "req-cross", 1.2);
+    let preview = s1.sdk().preview(&edit_plan).expect("preview");
+    // A distinct session holding the same comp setup: the reference names `s1`, so this commit is
+    // refused as the wrong session even though the project looks identical.
+    let mut s2 = Session { project: s1.project.clone(), ..Session::default() };
+    assert_ne!(s2.session_id, s1.session_id);
+    let err = s2.sdk().commit_preview(&preview.plan).expect_err("another session");
+    assert_eq!(err.code, ErrorCode::WrongEpoch, "a foreign reference is refused before the plan lookup");
+    // After the replacement the prepared plan is gone from the store, but the reference's epoch
+    // check still answers the precise `WrongEpoch` — not "unknown, expired or committed".
+    s1.replace_project(effectcraft_project::Project::default(), None);
+    assert!(s1.sdk_plans.is_empty(), "the replacement drops the old prepared plan");
+    let err = s1.sdk().commit_preview(&preview.plan).expect_err("earlier generation");
+    assert_eq!(err.code, ErrorCode::WrongEpoch, "the epoch check precedes the plan lookup");
+}
+
+/// D01-05 regression: a plan whose baseline moved on is refused at preview time with
+/// `VersionConflict` instead of minting a doomed `PlanRef`; the prepared-plan store is unchanged.
+#[test]
+fn preview_refuses_a_stale_baseline() {
+    let (mut s, target) = session_with_scale();
+    let edit_plan = multiply_plan(&s, &target, "req-stale-preview", 1.2);
+    // An unrelated edit moves the revision past the plan's baseline.
+    s.sdk().edit().target(target.clone()).multiply(CompFrameRange::new(0, 10).expect("range"), ChannelMask::Z, 1.5, false).commit().expect("unrelated edit");
+    let plans = s.sdk_plans.len();
+    let err = s.sdk().preview(&edit_plan).expect_err("stale baseline");
+    assert_eq!(err.code, ErrorCode::VersionConflict);
+    assert_eq!(err.current, Some(Revision::new(s.revision)), "the error names the revision to re-read");
+    assert!(err.nothing_published);
+    assert_eq!(s.sdk_plans.len(), plans, "the refusal mints no prepared plan");
+    // The same plan re-based on the current revision previews fine.
+    let fresh = multiply_plan(&s, &target, "req-stale-preview", 1.2);
+    assert!(s.sdk().preview(&fresh).is_ok());
+    assert_eq!(s.sdk_plans.len(), plans + 1);
 }
 
 /// Undo and redo round-trip the typed edit (modifiers and keys come back whole), and an empty

@@ -261,6 +261,16 @@ impl<'a> SdkSession<'a> {
     pub fn preview(&mut self, edit_plan: &EditPlan) -> Result<PlanPreview, SdkError> {
         let (pt, ops, fingerprint) = resolve(edit_plan)?;
         let baseline = Revision::new(self.session.revision);
+        // A plan whose baseline moved on is refused here, before anything is stored: previewing it
+        // would mint a `PlanRef` whose commit can only ever fail as stale.
+        if edit_plan.expected_revision != baseline {
+            return Err(SdkError::new(
+                ErrorCode::VersionConflict,
+                format!("baseline {} does not match the current revision {baseline}; re-read before previewing", edit_plan.expected_revision),
+            )
+            .at_revision(baseline)
+            .suggest("re-read"));
+        }
         // The working copy the differences are sampled from; it is dropped with this call. The
         // plan is validated against it here (and again, atomically, at commit).
         let mut work = (*self.session.project).clone();
@@ -284,6 +294,20 @@ impl<'a> SdkSession<'a> {
     /// replaced project or another session all fail with typed errors and publish nothing. A
     /// request id already committed answers the original receipt (§4.1) instead of applying twice.
     pub fn commit_preview(&mut self, plan_ref: &PlanRef) -> Result<EditReceipt, SdkError> {
+        // The session and generation binding is checked before the plan lookup: a reference from
+        // another session or an earlier generation — whose plan id may since have been evicted, or
+        // whose prepared plan was dropped with a project replacement — answers the precise
+        // `WrongEpoch` refusal instead of a generic "unknown plan".
+        if plan_ref.session != self.session.session_id || plan_ref.epoch != self.session.project_epoch {
+            return Err(SdkError::new(
+                ErrorCode::WrongEpoch,
+                format!(
+                    "the plan reference names session `{}` generation {} (this session is `{}` generation {}); the project was replaced or the reference came from another session",
+                    plan_ref.session, plan_ref.epoch, self.session.session_id, self.session.project_epoch
+                ),
+            )
+            .suggest("re-preview"));
+        }
         let revision = Revision::new(self.session.revision);
         let prepared = self.session.sdk_plans.get(&plan_ref.id).ok_or_else(|| {
             SdkError::new(ErrorCode::StalePlan, format!("plan `{}` is unknown, already committed or expired; preview it again", plan_ref.id))
@@ -294,16 +318,6 @@ impl<'a> SdkSession<'a> {
             return Err(SdkError::new(
                 ErrorCode::StalePlan,
                 "the plan reference's fingerprint does not match the prepared plan; a reference cannot stand in for another plan",
-            )
-            .suggest("re-preview"));
-        }
-        if plan_ref.session != self.session.session_id || plan_ref.epoch != self.session.project_epoch {
-            return Err(SdkError::new(
-                ErrorCode::WrongEpoch,
-                format!(
-                    "the plan reference names session `{}` generation {} (this session is `{}` generation {}); the project was replaced or the reference came from another session",
-                    plan_ref.session, plan_ref.epoch, self.session.session_id, self.session.project_epoch
-                ),
             )
             .suggest("re-preview"));
         }

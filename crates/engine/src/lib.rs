@@ -186,8 +186,9 @@ pub struct Session {
     pub sdk_receipts: std::collections::BTreeMap<effectcraft_contracts::ids::RequestId, commands::sdk::Stored>,
     /// Prepared (previewed) SDK plans awaiting their single-use commit ([`sdk::SdkSession`]'s
     /// `commit_preview`, D01-05), keyed by plan id: bounded to [`sdk::MAX_PREPARED_PLANS`] (the
-    /// oldest is evicted first). Not cleared on project replace — the [`Session::project_epoch`]
-    /// guard refuses a prepared plan of an earlier generation with the precise `WrongEpoch` code.
+    /// oldest is evicted first). Cleared on project replace alongside the receipts; the reference
+    /// binding (session, [`Session::project_epoch`]) is validated before the plan lookup, so a
+    /// reference of an earlier generation still answers the precise `WrongEpoch` code.
     pub sdk_plans: std::collections::BTreeMap<effectcraft_contracts::ids::PlanId, sdk::PreparedPlan>,
     /// This session's identity (docs/development/CONTRACTS.md): every reference the typed SDK
     /// hands out names it, and a reference from another session is refused.
