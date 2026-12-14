@@ -81,3 +81,19 @@ fn configs_and_tables_round_trip_through_json() {
     // data on disk and the code agree.
     assert_eq!(parsed.monthly_fee(TierId::Max).expect("Max is priced").amount, MajorMinor::new(100, 0));
 }
+
+/// The domestic release runs on its own CNY table: the committed USD table prices in a currency
+/// the domestic region does not settle in, so `view` refuses it — the isolation is the currency
+/// check, not a silent pass. A domestic-shaped CNY table serves the region.
+#[test]
+fn a_domestic_release_runs_on_its_own_currency_table() {
+    let config = domestic(CommerceMode::Enabled);
+    // The committed (USD) table is refused for a CNY-only region.
+    assert!(config.view(&PriceTable::committed()).is_err(), "a USD table does not serve a CNY region");
+    // A CNY table at the same version serves it.
+    let cny = PriceTable::table(config.table_version, Currency::Cny, [0, 20, 68, 268]);
+    let view = config.view(&cny).expect("a CNY table serves the domestic region");
+    assert_eq!(view.table.version, config.table_version);
+    let fee = view.table.monthly_fee(TierId::Basic).expect("Basic has a committed CNY fee");
+    assert_eq!(fee.currency, Currency::Cny);
+}

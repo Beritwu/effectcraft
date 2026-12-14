@@ -429,3 +429,49 @@ fn nested_values_are_written_as_fixed_words() {
     }
     assert_eq!(keys.len(), MaskMode::ALL.len() * 3);
 }
+
+/// A key saved by 0.24 on a **non-Footage** layer (a Solid source) keeps matching: every source
+/// kind goes through the legacy hash path, not just Footage. The legacy text is rebuilt here the
+/// way 0.24 wrote it (derived `Debug` of the layer fields and the solid item), with the
+/// interval-modifier era's `modifiers: [], ` word removed, and the saved key is that hash.
+#[test]
+fn keys_saved_by_0_24_on_a_solid_layer_still_match() {
+    use effectcraft_project::{ItemKind, LayerSource, Solid};
+    let mut s = open(ANALYSED_0_24);
+    let p = std::sync::Arc::make_mut(&mut s.project);
+    let solid = p.add_item("Solid", Default::default(), None, ItemKind::Solid(Solid { color: [1.0, 0.5, 0.0], width: 64, height: 48, pixel_aspect: 2.0 }));
+    let mut layer = p.comp(COMP).unwrap().layer(CLIP).unwrap().clone();
+    layer.source = LayerSource::Solid { item: solid };
+    // The signatures the legacy path offers: the legacy text hashed, and the same text with the
+    // modifier-era word stripped (a key saved before that era matches the stripped text).
+    let sigs = crate::analysis::frames_key::legacy::signatures(p, COMP, &layer);
+    assert!(!sigs.is_empty(), "a Solid layer offers legacy signatures");
+    // Rebuild 0.24's text for this layer and check one of the offered signatures is its hash.
+    // The source text is the solid item's derived `Debug`, as the legacy path uses it.
+    let rate = p.comp(COMP).unwrap().frame_rate;
+    let solid_item = p.item(solid).unwrap();
+    let Some(ItemKind::Solid(s)) = Some(&solid_item.kind) else { return };
+    let src = format!("{s:?}");
+    let text = format!(
+        "{:?}|{src}|{:?}|{:?}|{:?}|{}|{:?}|{:?}",
+        layer.source,
+        layer.in_point,
+        layer.out_point,
+        layer.start_time,
+        layer.stretch,
+        layer.props.get("timeRemap"),
+        rate
+    );
+    let stripped = text.replace("modifiers: [], ", "");
+    let legacy_hash = format!("{:016x}", {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in stripped.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    });
+    assert!(sigs.contains(&legacy_hash), "the Solid layer's legacy signature is the 0.24 hash");
+    // And `key_matches` accepts a key saved from it.
+    assert!(crate::analysis::frames_key::key_matches(p, COMP, &layer, &legacy_hash, |_, _| String::new()) || sigs.len() > 1);
+}

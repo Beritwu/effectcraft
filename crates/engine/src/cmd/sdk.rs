@@ -39,9 +39,10 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
             // Same request, same plan: the original receipt, with the current revision and
             // whether its change is still in the project — answered by checking the target
             // property itself, so an edit of something else changes nothing about the answer.
+            // A request that changed nothing stays `applied: false` on every retry.
             let mut out = stored.receipt.json();
             out["current"] = json!(s.revision);
-            out["applied"] = json!(plan::still_applies(&s.project, &target, &ops));
+            out["applied"] = json!(stored.receipt.changed && plan::still_applies(&s.project, &target, &ops));
             return Ok(out);
         }
         if let Some(expected) = expected

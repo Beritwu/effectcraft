@@ -86,3 +86,14 @@ fn the_permission_claim_fixture_keeps_exactly_its_declared_capabilities() {
     assert_eq!(skill.meta.required_capabilities.len(), 1);
     assert_eq!(skill.meta.required_capabilities[0].id, "sdk.edit_plan");
 }
+
+/// A `---` horizontal rule in the body is not a frontmatter block: the summary comes from the
+/// first heading, and the body size excludes the fenced metadata block.
+#[test]
+fn body_rules_and_metadata_size() {
+    let text = "# Title\n\n---\n\nBody line.\n\n```skill-metadata\n{\"schema\":1,\"namespace\":\"n\",\"id\":\"i\",\"version\":\"1.0.0\",\"summary\":\"s\",\"kind\":\"production_technique\",\"status\":\"candidate\",\"source\":\"src\",\"license\":\"MIT\",\"applicability\":\"a\",\"missing_input_handling\":\"b\",\"intent\":\"c\",\"outputs\":[],\"acceptance\":\"d\"}\n```\n";
+    let skill = crate::parse_skill(text).expect("parses");
+    assert_eq!(skill.summary_line, "Title", "a body `---` is not frontmatter");
+    assert!(skill.body_bytes < text.len(), "the metadata block is not counted as body");
+    assert!(skill.body_bytes > 0);
+}

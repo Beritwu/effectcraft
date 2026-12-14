@@ -322,7 +322,30 @@ pub fn parse_skill(text: &str) -> Result<Skill, SkillError> {
     if meta.licence_id().is_empty() {
         return Err(SkillError::UnknownLicense);
     }
-    Ok(Skill { meta, summary_line: summary_line(text), body_bytes: text.len() })
+    Ok(Skill { meta, summary_line: summary_line(text), body_bytes: body_len(text) })
+}
+
+/// The size of the skill's Markdown body: the document without its fenced `skill-metadata`
+/// block (the metadata is not body text a retrieval loads).
+fn body_len(text: &str) -> usize {
+    let mut rest = text;
+    let mut out = String::new();
+    while let Some(fence) = rest.find("```") {
+        out.push_str(&rest[..fence]);
+        let after = &rest[fence + 3..];
+        match after.find("\n```") {
+            Some(nl) => {
+                let close = fence + 3 + nl + 4;
+                rest = &rest[close.min(rest.len())..];
+            }
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.len()
 }
 
 /// Find the fenced block whose info string is exactly `skill-metadata`. Its raw content is the
@@ -346,11 +369,25 @@ fn extract_metadata_block(text: &str) -> Option<&str> {
 
 /// A one-line description for retrieval (D05-02 shows this before loading more): the
 /// `description:` of a leading YAML frontmatter block if present, else the first heading (without
-/// `#`), else the first non-blank, non-fence line.
+/// `#`), else the first non-blank, non-fence line. Only a frontmatter block at the very start of
+/// the document counts: a `---` horizontal rule in the body is not one.
 fn summary_line(text: &str) -> String {
-    let mut in_fence = false;
+    let mut lines = text.lines().peekable();
     let mut in_frontmatter = false;
-    for line in text.lines() {
+    // A frontmatter block must open the document: skip leading blank lines, then require `---`.
+    while let Some(line) = lines.peek() {
+        if line.trim().is_empty() {
+            lines.next();
+            continue;
+        }
+        if line.trim() == "---" {
+            in_frontmatter = true;
+            lines.next();
+        }
+        break;
+    }
+    let mut in_fence = false;
+    for line in lines {
         let trimmed = line.trim();
         if trimmed.starts_with("```") {
             in_fence = !in_fence;
@@ -367,10 +404,6 @@ fn summary_line(text: &str) -> String {
             if let Some(description) = trimmed.strip_prefix("description:") {
                 return description.trim().to_string();
             }
-            continue;
-        }
-        if trimmed == "---" {
-            in_frontmatter = true;
             continue;
         }
         if let Some(heading) = trimmed.strip_prefix('#') {

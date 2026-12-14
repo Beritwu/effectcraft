@@ -206,7 +206,15 @@ impl PriceTable {
     /// absent, cloud resource values absent, and the Free tier's 10 local exports per entitlement
     /// month. Every future published table starts from these commitments.
     pub fn committed() -> PriceTable {
-        let monthly = |tier, units| TierPrice { tier, monthly: MonthlyPrice::committed(Currency::Usd, units, 0), annual: None };
+        PriceTable::table(PriceTableVersion(1), Currency::Usd, [0, 8, 25, 100])
+    }
+
+    /// A table of `version` pricing the four tiers in `currency` at `monthly` units each. The
+    /// committed overseas table is `committed()`; a domestic release builds its own CNY table
+    /// (business requirements §7: the domestic prices are not frozen, so this is a candidate
+    /// shape, never a promise).
+    pub fn table(version: PriceTableVersion, currency: Currency, monthly: [u64; 4]) -> PriceTable {
+        let plan = |tier, units| TierPrice { tier, monthly: MonthlyPrice::committed(currency, units, 0), annual: None };
         let entitlement = |tier, exports| TierEntitlements {
             tier,
             local_export_quota: exports,
@@ -217,8 +225,8 @@ impl PriceTable {
             cloud_parallel_tasks: Known::Candidate(()),
         };
         PriceTable {
-            version: PriceTableVersion(1),
-            plans: vec![monthly(TierId::Free, 0), monthly(TierId::Basic, 8), monthly(TierId::Pro, 25), monthly(TierId::Max, 100)],
+            version,
+            plans: vec![plan(TierId::Free, monthly[0]), plan(TierId::Basic, monthly[1]), plan(TierId::Pro, monthly[2]), plan(TierId::Max, monthly[3])],
             entitlements: vec![
                 entitlement(TierId::Free, LocalExportQuota::Limited { count: 10 }),
                 entitlement(TierId::Basic, LocalExportQuota::Unlimited),
