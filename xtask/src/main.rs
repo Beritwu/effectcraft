@@ -49,6 +49,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("time", 0),
     ("geom", 0),
     ("color", 0),
+    ("commerce", 0),
     ("testkit", 0),
     ("raster", 1),
     ("keyframe", 1),

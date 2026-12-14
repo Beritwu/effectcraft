@@ -2575,6 +2575,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "effectcraft-commerce"
+version = "0.26.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "effectcraft-effects"
 version = "0.26.0"
 dependencies = [
