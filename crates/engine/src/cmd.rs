@@ -64,6 +64,7 @@ pub(crate) mod rig3d;
 pub mod roto_cmds;
 mod scene_detect;
 pub mod scripts;
+pub mod sdk;
 mod settings;
 pub mod shape_stroke;
 pub mod shape_tool;
@@ -206,6 +207,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(journal::specs());
         v.extend(query::specs());
         v.extend(batch::specs());
+        v.extend(sdk::specs());
         v.extend(layer_menu::specs());
         v.extend(create::specs());
         v.extend(animation::specs());

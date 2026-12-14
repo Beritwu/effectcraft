@@ -131,6 +131,23 @@ fn group_json(g: &PropGroup, path: &str, l: &Layer, t: effectcraft_time::Tick, d
                                     .collect::<Vec<_>>()
                             );
                         }
+                        if p.has_modifiers() {
+                            // Interval modifiers are part of the project: show them so a reader
+                            // can tell why an effective value differs from the raw `value`.
+                            o["modifiers"] = json!(
+                                p.modifiers
+                                    .iter()
+                                    .map(|m| {
+                                        json!({
+                                            "start": m.start.seconds(),
+                                            "end": m.end.seconds(),
+                                            "channels": m.channels,
+                                            "factor": m.factor,
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            );
+                        }
                         if let Some(e) = &p.expr {
                             o["expression"] = json!(e.text);
                         }
