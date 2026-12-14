@@ -16,6 +16,11 @@ impl Session {
         if self.script_ui.render_host.is_some() && !crate::scriptui::allowed_during_render(id) {
             return Err(EngineError::Other(crate::scriptui::RENDER_WAIT_MESSAGE.into()));
         }
+        // File access confinement (`Session::confine`): the session's security policy, checked
+        // for every command that goes through here — the steps of an `engine.batch` and of a
+        // replay included. A refusal returns before the command runs: nothing changes and
+        // nothing is journaled.
+        self.enforce_confinement(id, &params)?;
         let spec = commands::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         if let Err(why) = (spec.enabled)(self) {
             // Explicit targets (agents, scripts) don't need a UI selection.

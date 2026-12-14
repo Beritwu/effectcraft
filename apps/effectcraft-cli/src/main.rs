@@ -401,6 +401,11 @@ impl From<effectcraft_automation::Error> for Failure {
         Failure::Error(e.to_string())
     }
 }
+impl From<effectcraft_automation::confine::ConfinementError> for Failure {
+    fn from(e: effectcraft_automation::confine::ConfinementError) -> Self {
+        Failure::Error(e.to_string())
+    }
+}
 impl From<String> for Failure {
     fn from(e: String) -> Self {
         Failure::Error(e)

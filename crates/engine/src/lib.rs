@@ -13,6 +13,7 @@
 mod analysis;
 mod background;
 pub mod cmd;
+pub mod confine;
 mod footage;
 pub mod history;
 mod home;
@@ -319,6 +320,14 @@ pub struct Session {
     /// Set while `file.revert` reopens the open project from its own file (also the reload after
     /// it changed on disk): an agent's project keeps the agent's footage limits then.
     pub reverting: bool,
+    /// File access confinement (S05): the folders this session may read and write, set once with
+    /// [`Session::confine`], which also wraps [`Session::footage`] and [`Session::services`] so
+    /// the files a project names by itself are read only inside the read roots.
+    /// [`Session::execute`] checks every command against it first — the steps of an
+    /// `engine.batch` and of a replay included — and native callers check their own paths with
+    /// [`Session::check_read_path`] / [`Session::check_write_path`]. Session-wide security
+    /// policy: `replace_project` and `without_gate` never clear it.
+    pub confinement: Option<confine::Confinement>,
 }
 
 /// Wraps the session's footage source for a project an agent opened ([`Session::agent_footage`]).
@@ -466,6 +475,7 @@ impl Default for Session {
             agent_footage: None,
             unconfined_footage: None,
             reverting: false,
+            confinement: None,
         }
     }
 }

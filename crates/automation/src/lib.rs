@@ -40,6 +40,10 @@ pub enum Error {
     /// Missing or malformed tool arguments.
     #[error("{0}")]
     BadArgs(String),
+    /// Access outside the folders the session is confined to (`--automation-read-root` /
+    /// `--automation-write-root`, the agent folders; see [`confine`]).
+    #[error("{0}")]
+    Denied(String),
     #[error(transparent)]
     Engine(#[from] effectcraft_engine::EngineError),
     /// Transport problem talking to the desktop app.

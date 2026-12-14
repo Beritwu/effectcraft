@@ -6,6 +6,7 @@ use super::{
 };
 
 mod comps;
+mod confine;
 mod dispatch;
 mod edit;
 mod render;

@@ -86,7 +86,7 @@ pub fn allowed_now() -> bool {
 /// which may be read too. A direction without a folder grants nothing, and no folder at all grants
 /// nothing (never everything).
 pub fn confinement_for(folders: &AgentFolders) -> Result<Confinement> {
-    Confinement::new(&folders.read.iter().cloned().collect::<Vec<_>>(), &folders.write.iter().cloned().collect::<Vec<_>>())
+    Confinement::new(&folders.read.iter().cloned().collect::<Vec<_>>(), &folders.write.iter().cloned().collect::<Vec<_>>()).map_err(crate::Error::from)
 }
 
 /// The `agent_folders` answer for a session confined to `confinement`, or for one that isn't
