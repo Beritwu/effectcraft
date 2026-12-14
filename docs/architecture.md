@@ -795,7 +795,10 @@ comps, 5,000 layers in the main comp plus 10 in each other comp, 300 footage ite
 sequences of 240 frames, 100 movies, 100 stills — a 20-deep precomp chain, expressions on every
 4th layer, Gaussian Blur on every 6th, parenting). The engine side is `engine::perf::ops_bench`;
 the UI side (`ui-egui::bench`) drives the real `EffectcraftApp` headless: layout, painting and
-tessellation, no window or GPU upload.
+tessellation, no window or GPU upload. The UI side lives behind `effectcraft-cli`'s optional
+`ui-bench` feature (`effectcraft-ui-egui` is otherwise not linked, keeping the default CLI free of
+egui/eframe/winit/rfd/cpal); without it `bench --ops` runs the engine side only and reports the
+UI-side measures as skipped in its `--json` `ui_ops` field and on stderr (AGENTS.md Rule 15).
 
 What keeps it fast:
 

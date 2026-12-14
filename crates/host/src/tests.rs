@@ -654,3 +654,126 @@ fn renaming_a_model_a_text_expression_reads_changes_the_key_and_the_text() {
     assert_ne!(effectcraft_engine::render::disk_cache::comp_content_key(&s.project, cid), key, "the comp's frames on disk hold the old name");
     assert!(shown(&mut s).contains("table.glb"), "the text shows the new name: {}", shown(&mut s));
 }
+
+// -------------------------------------------------------------------------------- headless assembly
+
+/// `session()` and `headless_session()` keep wiring every optional capability, exactly as before
+/// the config was introduced: nothing is disabled, and the query helper agrees.
+#[test]
+fn session_and_headless_session_stay_full() {
+    for s in [super::session(), super::headless_session()] {
+        let status = super::capability_status(&s);
+        assert!(status.is_full(), "a wired session lost a capability: {:?}", status.unavailable());
+        assert!(s.exporter.is_some() && s.importer.is_some() && s.expr.is_some() && s.script.is_some());
+        assert!(s.expr_check.is_some() && s.plugin_loader.is_some() && s.helpers.is_some());
+    }
+    // The headless session keeps its footage cap and memory reading (#3941, #4157).
+    let h = super::headless_session();
+    assert!(h.footage_cap.is_some(), "headless_session lost its footage cap");
+}
+
+/// `HeadlessConfig::default()` is what `session` has always built: every capability on.
+#[test]
+fn headless_config_default_is_full() {
+    let config = super::HeadlessConfig::default();
+    assert!(config.media_import && config.expressions && config.scripting && config.wasm_plugins && config.external_helpers && config.export);
+    let (s, status) = super::headless_session_with(config);
+    assert!(status.is_full(), "{:?}", status.unavailable());
+    assert!(s.exporter.is_some() && s.importer.is_some() && s.expr.is_some() && s.script.is_some());
+}
+
+/// `HeadlessConfig::minimal()` wires nothing optional, says so for every capability (each with a
+/// reason — AGENTS.md Rule 15), and leaves a session that still runs a composition and renders.
+#[test]
+fn headless_session_with_minimal_reports_every_capability_off() {
+    let (mut s, status) = super::headless_session_with(super::HeadlessConfig::minimal());
+    assert!(!status.is_full());
+    let off = status.unavailable();
+    assert_eq!(off.len(), 6, "every capability must be reported: {off:?}");
+    for (name, reason) in &off {
+        assert!(!reason.is_empty(), "{name} was reported off without a reason");
+    }
+    // Nothing optional is wired into the session.
+    assert!(s.exporter.is_none() && s.importer.is_none() && s.expr.is_none() && s.expr_check.is_none());
+    assert!(s.script.is_none() && s.plugin_loader.is_none() && s.plugin_previewer.is_none() && s.helpers.is_none());
+    // The query helper reads the same absence off the session's own fields.
+    let queried = super::capability_status(&s);
+    assert!(!queried.is_full());
+    assert_eq!(queried.unavailable().len(), 6);
+    // …but the engine still works: a comp, a solid, a rendered frame.
+    s.execute("comp.new", json!({"name": "Min", "width": 32, "height": 32, "frameRate": 10, "duration": 1})).unwrap();
+    s.execute("layer.newSolid", json!({"color": "#ffffff"})).unwrap();
+    let cid = s.active_comp_id().unwrap();
+    let img = s.render(cid, s.time(), effectcraft_engine::render::RenderOpts { scale: 0.25, ..Default::default() });
+    assert!(img.data.iter().any(|p| p[3] > 0.5), "the minimal session still renders its solid");
+    // A capability that is off is refused, never presented as working (Rule 15).
+    assert!(s.execute("script.run", json!({"code": "1 + 1"})).is_err(), "scripting is off: script.run must fail");
+    assert!(s.execute("renderQueue.add", json!({"format": "png", "output": "/virtual/x.png"})).is_ok());
+    assert!(s.execute("renderQueue.render", json!({})).is_err(), "export is off: renderQueue.render must fail");
+}
+
+/// Toggling one capability off leaves the others on, and the status names exactly the one that
+/// is off (with its reason) while the session lacks exactly that component.
+#[test]
+fn headless_session_with_toggles_one_capability() {
+    let config = super::HeadlessConfig { expressions: false, ..super::HeadlessConfig::default() };
+    let (mut s, status) = super::headless_session_with(config);
+    assert!(!status.is_full());
+    let off = status.unavailable();
+    assert_eq!(off.len(), 1, "only expressions are off: {off:?}");
+    assert_eq!(off[0].0, "expressions");
+    assert!(!off[0].1.is_empty());
+    assert!(matches!(status.expressions, super::CapabilityState::Disabled { .. }));
+    // The session lacks expressions and nothing else.
+    assert!(s.expr.is_none() && s.expr_check.is_none());
+    assert!(s.exporter.is_some() && s.importer.is_some() && s.script.is_some() && s.helpers.is_some());
+    // An expression on a property is kept as text but never evaluated (no engine): the property
+    // still reads its own default through the render's EvalCtx path, not the expression's value.
+    s.execute("comp.new", json!({"name": "C", "width": 32, "height": 32, "frameRate": 10, "duration": 1})).unwrap();
+    let lid = s.execute("layer.newSolid", json!({"color": "#ffffff"})).unwrap()["layer"].as_u64().unwrap();
+    s.execute("prop.setExpression", json!({"layer": lid, "path": "transform/opacity", "expression": "50"})).unwrap();
+    let evaluated = value(&s, lid, "transform/opacity").as_f64();
+    assert_eq!(evaluated, 100.0, "with expressions off the property keeps its default, not the expression's 50");
+}
+
+/// The capabilities this build cannot provide are `Missing` (with the reason), not `Enabled` and
+/// not a silent `None`. On native builds the WebAssembly runtime and the helper processes are
+/// available, so a full config reports them `Enabled`; on wasm32 it reports them `Missing`.
+#[test]
+fn headless_session_with_reports_availability() {
+    let (s, status) = super::headless_session_with(super::HeadlessConfig::default());
+    let wasm = effectcraft_plugin::wasm_available();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(wasm, "a native build carries the WebAssembly plug-in runtime");
+        assert!(s.plugin_loader.is_some() && s.helpers.is_some());
+        assert_eq!(status.wasm_plugins, super::CapabilityState::Enabled);
+        assert_eq!(status.external_helpers, super::CapabilityState::Enabled);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        assert!(!wasm, "a wasm32 build has no WebAssembly plug-in runtime");
+        assert!(s.plugin_loader.is_none() && s.helpers.is_none());
+        assert!(matches!(status.wasm_plugins, super::CapabilityState::Missing { reason } if !reason.is_empty()), "{:?}", status.wasm_plugins);
+        assert!(matches!(status.external_helpers, super::CapabilityState::Missing { reason } if !reason.is_empty()), "{:?}", status.external_helpers);
+    }
+}
+
+/// `capability_status` distinguishes what a session has from what it lacks, reading the session's
+/// own fields: a full session reports every capability `Enabled`, a minimal one every capability
+/// `Missing` (each with a reason naming the capability).
+#[test]
+fn capability_status_reads_a_sessions_fields() {
+    let full = super::capability_status(&super::session());
+    for (name, state) in full.all() {
+        assert_eq!(state, &super::CapabilityState::Enabled, "{name} should be enabled in a full session");
+    }
+    let (minimal, _) = super::headless_session_with(super::HeadlessConfig::minimal());
+    let status = super::capability_status(&minimal);
+    for (name, state) in status.all() {
+        match state {
+            super::CapabilityState::Missing { reason } => assert!(!reason.is_empty(), "{name} was reported missing without a reason"),
+            other => panic!("{name} should be missing in a minimal session, got {other:?}"),
+        }
+    }
+}

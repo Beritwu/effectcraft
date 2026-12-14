@@ -28,7 +28,9 @@
 //! effectcraft-cli bench [--comp C] [--time S] [--scale K] [--n N] [--play N] [--gpu [--adv3d]]   render timings
 //!     (--gpu: CPU vs GPU ms/frame for every comp at Full and Half)
 //! effectcraft-cli bench --ops [--small] [--layers N] [--comps N] [--footage N]   everyday-operation timings
-//!     on a large generated project (open, save, auto-save, undo/redo, timeline, Project panel)
+//!     on a large generated project (open, save, auto-save, undo/redo; the UI-side measures — startup to
+//!     first frame, timeline, Project panel — need a build with `--features ui-bench` and are reported
+//!     as skipped without it)
 //! effectcraft-cli bench --roto [--frames N] [--sam2 model.safetensors] [--mobilesam mobile_sam.pt] [--fixes] [--clip FRAMES --truth MASKS] [--json]   Roto Brush trackers on synthetic clips with known mattes
 //!     (classical engine, MobileSAM and SAM 2.1 (any installed size) when installed; IoU, flicker, re-appearance, seconds per frame)
 //! effectcraft-cli script FILE.jsx [F.ecproj] | --eval CODE    run an After Effects-style script
@@ -138,7 +140,9 @@ const USAGE: &str = "usage: effectcraft-cli <info|commands|exec|run|props|get|se
                                            --gpu compares CPU and GPU ms/frame for every comp at Full and Half
   bench --ops [--small] [--layers N] [--comps N] [--footage N]
                                            everyday operations on a large generated project: startup, open,
-                                           save, auto-save, edits + undo/redo, timeline, Project panel
+                                           save, auto-save, edits + undo/redo; the UI-side measures (startup to
+                                           first frame, timeline, Project panel) need `--features ui-bench` and
+                                           are reported as skipped without it
   bench --roto [--frames N] [--sam2 FILE] [--mobilesam FILE] [--fixes] [--clip FRAMES_DIR --truth MASKS_DIR] [--json]
                                            Roto Brush trackers on synthetic clips with known mattes: movement,
                                            lighting change, occlusion, leaving and re-entering the frame
@@ -1335,6 +1339,10 @@ fn load_bench_clip(name: &str, frames_dir: &str, truth_dir: &str, limit: usize) 
 /// frame, open, save, auto-save, small and large edits with undo/redo, first frame, timeline
 /// scrolling and the Project panel. `--small` for a quick run; `--layers N`, `--comps N`,
 /// `--footage N` resize it. See docs/architecture.md ▸ Performance.
+///
+/// The engine-side measures always run. The UI-side ones (`effectcraft_ui_egui::bench`) need the
+/// `ui-bench` feature: without it they do not run and are reported as skipped on stderr and in
+/// `--json` — never measured, never passed off as measured (AGENTS.md Rule 15).
 fn bench_ops(args: &Args) -> Result<(), Failure> {
     use effectcraft_engine::perf::{self, LargeSpec};
     let mut spec = if args.flag("--small") { LargeSpec::small() } else { LargeSpec::default() };
@@ -1354,22 +1362,34 @@ fn bench_ops(args: &Args) -> Result<(), Failure> {
     let host_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (mut m, _) = perf::ops_bench(&spec, &dir, &effectcraft_host::session);
     m.insert(0, perf::Measure { name: "hostSession", ms: host_ms, note: "a fully wired session (media, expressions, scripting, export)".into() });
-    let path = dir.join("bench-large.ecproj").to_string_lossy().to_string();
-    m.extend(effectcraft_ui_egui::bench::ui_ops(|| {
-        let mut s = effectcraft_host::session();
-        if let Err(e) = s.execute("file.open", json!({"path": path})) {
-            note!("bench --ops: {e}");
-        }
-        s
-    }));
+    #[cfg(feature = "ui-bench")]
+    {
+        let path = dir.join("bench-large.ecproj").to_string_lossy().to_string();
+        m.extend(effectcraft_ui_egui::bench::ui_ops(|| {
+            let mut s = effectcraft_host::session();
+            if let Err(e) = s.execute("file.open", json!({"path": path})) {
+                note!("bench --ops: {e}");
+            }
+            s
+        }));
+    }
+    #[cfg(not(feature = "ui-bench"))]
+    note!(
+        "bench --ops: the UI-side measures (startupToFirstFrame, workspaceFrame, timelineScrollFrame, timelineOpenFrame, projectPanelFrame) are not in this binary: rebuild with `--features ui-bench` to measure them"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+    #[cfg(feature = "ui-bench")]
+    let ui_ops = "included";
+    #[cfg(not(feature = "ui-bench"))]
+    let ui_ops = "skipped: this binary was built without the `ui-bench` feature; only the engine-side measures above ran";
     if args.flag("--json") {
-        emit(&json!({"spec": format!("{spec:?}"), "measures": m.iter().map(perf::Measure::json).collect::<Vec<_>>()}), true);
+        emit(&json!({"spec": format!("{spec:?}"), "measures": m.iter().map(perf::Measure::json).collect::<Vec<_>>(), "ui_ops": ui_ops}), true);
     } else {
         say!("bench --ops: {} comps, {} layers in Main, {} footage items", spec.comps, spec.main_layers, spec.footage);
         for x in &m {
             say!("  {:<22} {:>10.2} ms  {}", x.name, x.ms, x.note);
         }
+        say!("  ui_ops: {ui_ops}");
     }
     Ok(())
 }

@@ -18,7 +18,9 @@ effectcraft-host = { workspace = true }
 effectcraft-automation = { workspace = true }
 # `mcp`'s closed-app choice and the launcher of the desktop app beside the CLI.
 craft-control = { workspace = true, features = ["agents"] }
-effectcraft-ui-egui = { workspace = true }
+# Only the UI-side `bench --ops` measurements (`ui-bench` below): the default CLI links no UI
+# toolkit, so `cargo tree -p effectcraft-cli` stays free of egui/eframe/winit/rfd/cpal.
+effectcraft-ui-egui = { workspace = true, optional = true }
 effectcraft-render = { workspace = true }
 effectcraft-gpu = { workspace = true }
 effectcraft-time = { workspace = true }
@@ -28,3 +30,11 @@ effectcraft-sam2 = { workspace = true }
 serde_json = { workspace = true }
 image = { workspace = true }
 cpu-time = "1"
+
+[features]
+default = []
+# `bench --ops`' UI-side numbers (startup to first frame, workspace, timeline and Project panel
+# frames): links `effectcraft-ui-egui`, and with it egui and eframe, driven headlessly. Without
+# it `bench --ops` measures the engine side only and reports the UI-side measures as skipped
+# (AGENTS.md Rule 15: never present a partial run as the whole one).
+ui-bench = ["dep:effectcraft-ui-egui"]
