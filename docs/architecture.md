@@ -1,6 +1,6 @@
 # Architecture
 
-> **Last reviewed:** 2026-10-10 · **Last updated:** 2026-10-29 · **Change:** minor (SAM 2 crate added to the layer table) · **Target:** Adobe After Effects 2026
+> **Last reviewed:** 2026-10-10 · **Last updated:** 2026-12-15 · **Change:** minor (`effectcraft-harness` moved L0 → L5: the D05 harness library now builds the skill index, evidence and typed SDK plans over the engine stack, with zero UI/automation dependencies) · **Target:** Adobe After Effects 2026
 
 EffectCraft is a stack of small Rust crates. The engine knows nothing about the user interface;
 the egui frontend, the command-line tool and the MCP server all sit on top of the same `Session`
@@ -18,7 +18,6 @@ cpal or muda. Everything in L0 to L4, the egui UI and the web app also build for
 | L0 | `time` | `Tick` (254 016 000 000 per second), rational frame rates incl. NTSC, SMPTE and drop-frame timecode |
 | L0 | `geom` | Vectors, matrices, quaternions, the layer transform (anchor, position, scale, orientation, rotation) |
 | L0 | `color` | sRGB and linear, HSL/HSV, luminance, the 38 blend modes, label colors |
-| L0 | `harness` | Portable skill assets for the video-domain harness (node D05-01): the `SKILL.md` format and domain metadata, a registry keyed by namespace/id/source/status (same-named skills from different sources never overwrite), licence-known import policy, capability requirements recorded but never granted |
 | L1 | `raster` | Premultiplied float images, sampling, affine and projective warps, blurs, compositing (parallel with rayon) |
 | L1 | `keyframe` | Animated values, keyframes with temporal ease and spatial Bezier, roving, hold, velocity |
 | L1 | `contracts` | Shared typed contracts between the native SDK, viewer, entry adapters and the FilmCraft coordinator (node D00-02, [development/CONTRACTS.md](development/CONTRACTS.md)): typed references, the four time domains, edit plans, diffs and receipts as plain data |
@@ -50,6 +49,7 @@ cpal or muda. Everything in L0 to L4, the egui UI and the web app also build for
 | L5 | `ui-egui` | The desktop interface: docking, panels, viewer, timeline, graph editor, dialogs, control channel |
 | L5 | `automation` | The MCP server, headless or bridged to the running app |
 | L5 | `viewer` | The lightweight viewer (D02, [development/D02-viewer](development/D02-viewer/README.md)): a loopback `127.0.0.1` session server (`viewer.open`/`frame`/`pick`, `selection.get`/`share`, `state`), real-frame delivery, the viewport↔comp coordinate transform, overlap-aware picking and stable selections over the same `Session`; pure Rust, no egui/eframe, builds for wasm32 |
+| L5 | `harness` | The video-domain harness library ([development/D05-harness](development/D05-harness/README.md), nodes D05-01..D05-04): the `SKILL.md` format and registry keyed by namespace/id/source/status, the local Git/FS skill index with progressive summary→body loading, dependency resolution and version locking, traceable evidence over a read-only `Session` borrow, and reviewable typed `EditPlan` generation with controlled execution and task records. Depends only on the engine stack and shared contracts; zero UI, `automation`, MCP or CLI dependencies |
 | L6 | apps `effectcraft`, `effectcraft-cli`, `effectcraft-web`, `effectcraft-viewer-web` | Desktop app; command-line tool (render, exec, get/set, MCP); the browser app (wasm32, [web.md](web.md)); the lightweight browser viewer page (wasm32, `wasm-bindgen`/`web-sys` canvas over the loopback server, no egui) |
 
 Allowed same-layer edges: `path → keyframe, raster`, `contracts → keyframe`, `text → path`, `pdf → svg, text`, `effects → project, text, path, track`, `track → project` (the tracker options),

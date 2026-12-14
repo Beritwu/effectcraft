@@ -26,8 +26,16 @@
 //! [`Kind::ToolGuide`], never under [`Kind::ProductionTechnique`]. This crate does not read,
 //! modify or import that file; it only models the distinction.
 //!
-//! Deliberately out of scope (deferred nodes): retrieval and filtering (D05-02), execution and
-//! SDK plans (D05-04), and any production skill library (`docs/video-harness-skills.zh-CN.md` §6).
+//! The later harness nodes build on this baseline: [`crate::index`] and [`crate::resolve`] add
+//! the local Git/FS index, progressive summary→body retrieval, dependency resolution and version
+//! locking (D05-02, H1); [`crate::evidence`] adds traceable, read-only evidence sampling over a
+//! `Session` borrow with staleness detection (D05-03, H2); [`crate::plan`] adds reviewable typed
+//! `EditPlan` generation with controlled execution, dedup and task records (D05-04, H2). All of
+//! it stays independent of `crates/automation` and the CLI: zero UI, zero MCP and zero CLI
+//! dependencies.
+//!
+//! Deliberately still out of scope (deferred): review/repair/restart recovery (D05-05) and any
+//! production skill library (`docs/video-harness-skills.zh-CN.md` §6).
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -35,7 +43,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::ops::Range;
 
+pub mod digest;
+pub mod evidence;
+pub mod index;
+pub mod plan;
+pub mod resolve;
 pub mod samples;
+pub mod semver;
+pub mod sheet;
 
 /// The kind of knowledge a registered asset carries. The registry keeps tool guides separate from
 /// production techniques (framework §1, §3).
@@ -128,6 +143,32 @@ pub struct SkillMeta {
     /// Explicit dependencies on other skills, checked for ranges and cycles by D05-02.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<Dependency>,
+    /// The SDK version constraint this skill was written against, for example `">=0.1,<2.0"`.
+    /// Resolution (D05-02) checks it against the runtime SDK version and refuses an
+    /// incompatible skill instead of running it against an SDK it was not written for.
+    /// Absent means "no constraint".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk_version: Option<String>,
+    /// Host extensions the skill uses. An entry without a prefix is **required**: a host that
+    /// does not provide it makes resolution refuse the skill. An entry prefixed with `?` is
+    /// **optional**: a missing one produces an explicit, non-silent degradation notice recorded
+    /// in the lockfile instead of a refusal (framework §3, Compatibility: 显式降级或拒绝).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_extensions: Vec<String>,
+    /// Named inputs the skill consumes, for example `"media.audio"`. When non-empty, resolution
+    /// requires every input to be provided by the task itself or produced by the `outputs` of
+    /// another skill in the locked set (I/O compatibility, framework §3, Dependencies).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+    /// Preconditions the runtime must confirm before the skill may be locked, for example
+    /// `"project.open"`. Resolution refuses the skill while any precondition is unconfirmed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preconditions: Vec<String>,
+    /// Media conditions the skill applies to, for example `"stereo"` or `"has_video"`.
+    /// Retrieval (D05-02 stage 1) filters out skills whose conditions the current media does
+    /// not meet; the filter is recorded as a rejection reason, never applied silently.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_conditions: Vec<String>,
 }
 
 impl SkillMeta {

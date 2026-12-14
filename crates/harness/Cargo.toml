@@ -1,6 +1,6 @@
 [package]
 name = "effectcraft-harness"
-description = "Portable skill assets for the video-domain harness: the SKILL.md format and domain metadata, a registry keyed by source (same names from different sources never overwrite each other), licence-known import policy, and capability requirements that document what a skill needs without ever granting it"
+description = "The video-domain harness library: the SKILL.md format and source-keyed registry, the local Git/FS skill index with progressive loading, dependency resolution and version locking (D05-02), traceable evidence over a read-only Session borrow (D05-03), and reviewable typed SDK plan generation with controlled execution and task records (D05-04)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +13,34 @@ workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# Shared typed contracts (L1): typed references, the capability table, the four time domains,
+# `EditPlan`s, diffs and receipts as plain data. The harness plans against these contracts and
+# never reaches for engine-internal types.
+effectcraft-contracts = { workspace = true }
+# Time (`Tick`, frame rates) and animated values (keyframe reading for motion evidence).
+effectcraft-time = { workspace = true }
+effectcraft-keyframe = { workspace = true }
+# The document model: projects, comps, layers, the property tree — evidence binds instances and
+# property trajectories, plans target them through the contracts' typed references.
+effectcraft-project = { workspace = true }
+# The glyph stroke font of the contact-sheet labels and the frame renderer that produces the
+# sheets' cells. The layout conventions follow `crates/automation/src/sheet.rs`, but the harness
+# does NOT depend on `crates/automation` (D05-03: the SDK path stays independent of the
+# automation entry).
+effectcraft-effects = { workspace = true }
+effectcraft-render = { workspace = true }
+# `Session` and the typed in-process SDK (`Session::sdk()`): plans preview, commit and dedup
+# through it, with no MCP server and no CLI process linked (D05-04).
+effectcraft-engine = { workspace = true }
+# RGBA composition for the labeled multi-frame contact sheet (`image::RgbaImage`), the same
+# image type the automation sheet uses.
+image = { workspace = true }
+
+[dev-dependencies]
+# Temporary directories for the real local `git init` upgrade/rollback repository and the
+# lockfile/record persistence tests (D05-02, D05-04).
+tempfile = { workspace = true }
+# The D00-01/A01 deterministic fixtures (`effectcraft_host::fixtures`) the evidence tests sample
+# from: the 240-frame dual-halo project and the 48 kHz stereo marker WAV. Dev-only — the library
+# itself takes a `&Session` and never builds a fixture.
+effectcraft-host = { workspace = true }
