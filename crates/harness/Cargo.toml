@@ -1,0 +1,15 @@
+[package]
+name = "effectcraft-harness"
+description = "Portable skill assets for the video-domain harness: the SKILL.md format and domain metadata, a registry keyed by source (same names from different sources never overwrite each other), licence-known import policy, and capability requirements that document what a skill needs without ever granting it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

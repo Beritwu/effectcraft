@@ -66,6 +66,8 @@ effectcraft-automation = { path = "crates/automation" }
 effectcraft-script = { path = "crates/script" }
 effectcraft-plugin = { path = "crates/plugin" }
 effectcraft-helper-host = { path = "crates/helper-host" }
+# Portable skill registry baseline (D05-01): nothing in the default app chain depends on it yet.
+effectcraft-harness = { path = "crates/harness" }
 
 # foundation
 thiserror = "2"

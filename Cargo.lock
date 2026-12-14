@@ -2713,6 +2713,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "effectcraft-harness"
+version = "0.26.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "effectcraft-helper-host"
 version = "0.26.0"
 dependencies = [
