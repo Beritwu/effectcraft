@@ -72,6 +72,13 @@ pub(crate) fn export_prop(ex: &mut Ex, p: &Property, conv: &dyn Fn(&Value) -> Js
     if muted {
         ex.warn(format!("{label}: muted keyframes are not exported"));
     }
+    // Lottie keyframes carry no interval-modifier channel, so a persisted `IntervalModifier`
+    // (docs/native-sdk.zh-CN.md §3 A) would vanish on export. Report it, never drop it silently
+    // (AGENTS.md Rule 15). `export_prop` is the one funnel every Lottie property export goes
+    // through, so this covers transforms, masks, effects, shapes, text and time remap alike.
+    if p.has_modifiers() {
+        ex.warn(format!("{label}: interval modifiers are not exported"));
+    }
     let active: Vec<Keyframe>;
     let keys: &[Keyframe] = if muted {
         active = p.keys.iter().filter(|k| !k.muted).cloned().collect();

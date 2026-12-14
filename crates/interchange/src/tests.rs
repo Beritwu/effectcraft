@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use effectcraft_keyframe::{Keyframe, Value};
-use effectcraft_project::{Comp, Footage, FootageKind, ItemId, ItemKind, Layer, LayerSource, Project};
+use effectcraft_project::{Comp, Footage, FootageKind, IntervalModifier, ItemId, ItemKind, Layer, LayerSource, Project};
 use effectcraft_time::{FrameRate, Tick};
 use filmcraft_project as fp;
 
@@ -689,6 +689,31 @@ fn export_skips_muted_keyframes() {
     assert_eq!(pos.keys.len(), 2, "the muted key was exported");
     assert_eq!(pos.keys[0].value.as_vec3()[0], 100.0);
     assert_eq!(pos.keys[1].value.as_vec3()[0], 300.0);
+}
+
+/// A persisted `IntervalModifier` (docs/native-sdk.zh-CN.md §3 A) has no interchange-format
+/// channel, so an exported clip's modifier is reported per property rather than dropped silently
+/// (AGENTS.md Rule 15). The warning names the layer and the property.
+#[test]
+fn export_reports_interval_modifiers_on_clips() {
+    let mut p = Project::default();
+    let a = footage_item(&mut p, "/media/a.mov");
+    let mut c = Comp::new(W, H, FrameRate::new(25, 1), t(4.0));
+    let mut l = effectcraft_project::build::layer(&mut p, &c, "clip", LayerSource::Footage { item: a }, (W, H), None);
+    let modifier = IntervalModifier { start: t(1.0), end: t(3.0), channels: IntervalModifier::XY, factor: 1.2 };
+    l.transform_mut().unwrap().get_mut("scale").unwrap().modifiers = vec![modifier];
+    c.layers.push(l);
+    let comp = comp_item(&mut p, "Main", c);
+    let out = export(&p, comp, &ExportOptions { format: TimelineFormat::Fcp7Xml, ..Default::default() }, &HashMap::new()).unwrap();
+    assert!(out.warnings.iter().any(|w| w.contains("clip") && w.contains("Scale") && w.contains("interval modifiers are not exported")), "{:?}", out.warnings);
+    // A clip without a modifier stays silent on this path (no false positive).
+    let mut q = Project::default();
+    let aq = footage_item(&mut q, "/media/a.mov");
+    let mut cq = Comp::new(W, H, FrameRate::new(25, 1), t(4.0));
+    cq.layers.push(effectcraft_project::build::layer(&mut q, &cq, "clip", LayerSource::Footage { item: aq }, (W, H), None));
+    let compq = comp_item(&mut q, "Main", cq);
+    let clean = export(&q, compq, &ExportOptions { format: TimelineFormat::Fcp7Xml, ..Default::default() }, &HashMap::new()).unwrap();
+    assert!(clean.warnings.iter().all(|w| !w.contains("interval modifiers")), "{:?}", clean.warnings);
 }
 
 /// #1894: a muted non-uniform scale key must not force a uniform layer to pre-render; only the

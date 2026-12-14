@@ -5,8 +5,8 @@ use effectcraft_color::{BlendMode, Label};
 use effectcraft_keyframe::{Ease, Gradient, Interp, Keyframe, ShapePath, TextDoc, Value};
 use effectcraft_project::build::{self, Ids};
 use effectcraft_project::{
-    AlphaMode, Comp, Expression, Footage, FootageKind, GroupKind, ItemId, ItemKind, Layer, LayerId, LayerSource, Marker, MaskMode, MatteKind, Node, Project,
-    PropGroup, Solid, TrackMatte,
+    AlphaMode, Comp, Expression, Footage, FootageKind, GroupKind, IntervalModifier, ItemId, ItemKind, Layer, LayerId, LayerSource, Marker, MaskMode, MatteKind,
+    Node, Project, PropGroup, Solid, TrackMatte,
 };
 use effectcraft_render::render_frame;
 use effectcraft_time::{FrameRate, Tick};
@@ -506,6 +506,30 @@ fn layers_parenting_timing_mattes_masks_and_blend_modes() {
     assert_eq!(q.comp(nc).unwrap().markers[0].time, s(1.0));
     assert!(compare_comps(&p, cid, &q, nc) > 20);
     compare_renders(&p, cid, &q, nc, 2.0 / 255.0);
+}
+
+/// A persisted `IntervalModifier` (docs/native-sdk.zh-CN.md §3 A) has no Lottie channel, so export
+/// reports it rather than dropping it silently (AGENTS.md Rule 15). The warning names the property
+/// and fires from `export_prop`, the one funnel every Lottie property export goes through.
+#[test]
+fn interval_modifiers_are_reported_on_export() {
+    let (mut p, cid) = setup();
+    let mut layer = solid_layer(&mut p, cid, [1.0, 0.0, 0.0], 40, 20);
+    let modifier = || IntervalModifier { start: s(0.5), end: s(1.5), channels: IntervalModifier::XY, factor: 1.2 };
+    // A modifier on a keyed property (Scale) and on a static one (Opacity): both are reported.
+    layer.props.prop_mut("transform/scale").unwrap().keys = vec![Keyframe::new(s(0.0), Value::Vec3([100.0, 100.0, 100.0]))];
+    layer.props.prop_mut("transform/scale").unwrap().modifiers = vec![modifier()];
+    layer.props.prop_mut("transform/opacity").unwrap().modifiers = vec![modifier()];
+    push(&mut p, cid, layer);
+    let res = export_comp(&p, cid, &ExportOptions::default(), &no_read).unwrap();
+    assert!(res.warnings.iter().any(|w| w.contains("interval modifiers are not exported") && w.contains("Scale")), "{:?}", res.warnings);
+    assert!(res.warnings.iter().any(|w| w.contains("interval modifiers are not exported") && w.contains("Opacity")), "{:?}", res.warnings);
+    // A project without modifiers stays silent (no false positive on the ordinary path).
+    let (mut q, qcid) = setup();
+    let clean_layer = solid_layer(&mut q, qcid, [0.0, 1.0, 0.0], 40, 20);
+    push(&mut q, qcid, clean_layer);
+    let clean = export_comp(&q, qcid, &ExportOptions::default(), &no_read).unwrap();
+    assert!(clean.warnings.iter().all(|w| !w.contains("interval modifiers")), "{:?}", clean.warnings);
 }
 
 #[test]

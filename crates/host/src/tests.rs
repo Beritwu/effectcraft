@@ -777,3 +777,362 @@ fn capability_status_reads_a_sessions_fields() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// S06 (docs/native-sdk.zh-CN.md §5): persistence across a `.ecproj` save/reopen,
+// time mapping, and the failed-export source guard — each proven through the
+// public runtime surface (the typed SDK, commands, real renders and the output
+// guard), never an in-memory stand-in.
+// ---------------------------------------------------------------------------
+
+/// A deterministic frame render (no layer cache, the session's expression host): the bits of
+/// every pixel, so two renders of the same project compare exactly (as `determinism.rs` proves
+/// the renderer is bit-stable).
+fn s06_bits(s: &effectcraft_engine::Session, comp: effectcraft_engine::project::ItemId, t: effectcraft_engine::time::Tick) -> Vec<u32> {
+    use effectcraft_engine::render::{RenderOpts, Renderer};
+    let mut r = Renderer::new(&s.project, s.footage.as_ref(), RenderOpts { scale: 0.25, ..Default::default() });
+    r.expr = s.expr.as_deref();
+    let img = r.comp_frame(comp, t);
+    img.data.iter().flat_map(|px| px.iter().map(|c| c.to_bits())).collect()
+}
+
+/// A full session with one 200×200, 30 fps, 8 s comp and one red solid layer; returns the
+/// session, the comp id and the layer id.
+fn s06_scene() -> (effectcraft_engine::Session, effectcraft_engine::project::ItemId, u64) {
+    let mut s = super::session();
+    s.execute("comp.new", json!({"name": "C", "width": 200, "height": 200, "frameRate": 30, "duration": 8})).unwrap();
+    let cid = s.active_comp_id().unwrap();
+    let lid = s.execute("layer.newSolid", json!({"name": "Box", "color": "#ff0000", "width": 100, "height": 100})).unwrap()["layer"].as_u64().unwrap();
+    (s, cid, lid)
+}
+
+/// The typed SDK target of the layer's `transform/scale`, and the property uid.
+fn s06_scale_target(s: &effectcraft_engine::Session, cid: effectcraft_engine::project::ItemId, lid: u64) -> (effectcraft_contracts::ops::Target, u64) {
+    use effectcraft_contracts::ids::{CompId, LayerId, PropertyUid};
+    use effectcraft_contracts::ops::Target;
+    use effectcraft_engine::project::LayerId as PLayerId;
+    let uid = s.project.comp(cid).unwrap().layer(PLayerId(lid)).unwrap().props.prop("transform/scale").unwrap().uid;
+    (Target::new(CompId::new(cid.0), LayerId::new(lid), PropertyUid::new(uid)), uid)
+}
+
+/// S06: a project with an expression, keyframes and an interval modifier saves to `.ecproj`,
+/// reopens in a fresh session, and re-renders bit-identically — with the expression, the keys and
+/// the modifier all preserved (the modifier applied exactly once on top of the keyed value).
+#[test]
+fn s06_expression_and_interval_modifier_survive_a_project_round_trip() {
+    use effectcraft_contracts::ops::ChannelMask;
+    use effectcraft_contracts::time::{CompFrame, CompFrameRange};
+    use effectcraft_engine::keyframe::{Keyframe, Value};
+    use effectcraft_engine::project::{LayerId, Project};
+    use effectcraft_engine::time::Tick;
+    use effectcraft_project::IntervalModifier;
+
+    let (mut s, cid, lid) = s06_scene();
+    // Keyframes on Scale, so the interval modifier sits on top of a keyed curve.
+    {
+        let p = std::sync::Arc::make_mut(&mut s.project);
+        let scale = p.comp_mut(cid).unwrap().layer_mut(LayerId(lid)).unwrap().props.prop_mut("transform/scale").unwrap();
+        scale.keys =
+            vec![Keyframe::new(Tick::ZERO, Value::Vec3([100.0, 100.0, 100.0])), Keyframe::new(Tick::from_seconds_f64(8.0), Value::Vec3([130.0, 130.0, 100.0]))];
+    }
+    // An expression on Rotation.
+    s.execute("prop.setExpression", json!({"layer": lid, "path": "transform/rotation", "expression": "time * 90"})).unwrap();
+    // An interval modifier on Scale over comp frames [120, 180), through the typed SDK.
+    let (target, _uid) = s06_scale_target(&s, cid, lid);
+    s.sdk().edit().target(target.clone()).multiply(CompFrameRange::new(120, 180).expect("range"), ChannelMask::XY, 1.2, false).commit().expect("modifier");
+
+    // A frame inside the modifier range (150) and one outside (30): the modifier changes pixels.
+    let (inside, outside) = (Tick::from_seconds_f64(5.0), Tick::from_seconds_f64(1.0));
+    let before_in = s06_bits(&s, cid, inside);
+    let before_out = s06_bits(&s, cid, outside);
+    assert_ne!(before_in, before_out, "the interval modifier changes the rendered frame");
+
+    // Save to a real `.ecproj` and reopen it in a fresh, fully wired session.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("proj.ecproj");
+    let text = s.project.to_file_json().expect("the project serialises to .ecproj");
+    std::fs::write(&path, text.as_bytes()).expect("write .ecproj");
+    let reopened = Project::from_json(&std::fs::read_to_string(&path).expect("read .ecproj")).expect("the .ecproj deserialises");
+    let mut s2 = super::session();
+    s2.replace_project(reopened, Some(path.to_string_lossy().into_owned()));
+
+    // The same frames render bit-identically after the round trip.
+    assert_eq!(s06_bits(&s2, cid, inside), before_in, "the frame inside the range is identical after reopen");
+    assert_eq!(s06_bits(&s2, cid, outside), before_out, "the frame outside the range is identical after reopen");
+
+    // The expression, the keyframes and the modifier all survived, and the effective value is the
+    // keyed value with the modifier applied exactly once (XY × 1.2, Z untouched). Read from the
+    // project in one scope (owned results), so the SDK's mutable borrow below does not clash.
+    let (n_keys, n_mods, channels, factor, expr_text, rot_uid, expected, keyed) = {
+        let layer = s2.project.comp(cid).unwrap().layer(LayerId(lid)).unwrap();
+        let scale = layer.props.prop("transform/scale").unwrap();
+        let rotation = layer.props.prop("transform/rotation").unwrap();
+        let t = Tick::from_seconds_f64(5.0);
+        let kv = scale.value_at(layer.layer_time(t));
+        (
+            scale.keys.len(),
+            scale.modifiers.len(),
+            scale.modifiers.first().map(|m| m.channels),
+            scale.modifiers.first().map(|m| m.factor),
+            rotation.expr.as_ref().map(|e| e.text.clone()),
+            rotation.uid,
+            scale.apply_modifiers(t, kv.clone()),
+            kv,
+        )
+    };
+    assert_eq!(n_keys, 2, "the keyframes survived");
+    assert_eq!(n_mods, 1, "the interval modifier survived");
+    assert_eq!((channels, factor), (Some(IntervalModifier::XY), Some(1.2)));
+    assert_eq!(expr_text.as_deref(), Some("time * 90"), "the expression survived");
+
+    // The SDK snapshot of Scale still reports the modifier and the keys, and its effective value
+    // is the keyed value with the modifier applied once; the Rotation snapshot reports the
+    // expression.
+    let snap = s2.sdk().snapshot_property(&target, CompFrame(150)).expect("scale snapshot");
+    assert_eq!(snap.modifiers.len(), 1);
+    assert_eq!(snap.raw_keys.len(), 2);
+    assert_eq!(snap.effective, expected, "the snapshot's effective value is the keyed value with the modifier applied once");
+    let keyed_c = keyed.components();
+    let eff = snap.effective.components();
+    assert!((eff[0] - keyed_c[0] * 1.2).abs() < 1e-6 && (eff[1] - keyed_c[1] * 1.2).abs() < 1e-6, "XY = keyed × 1.2: {eff:?} vs {keyed_c:?}");
+    assert!((eff[2] - keyed_c[2]).abs() < 1e-6, "Z keeps its keyed value outside the channel mask: {eff:?}");
+    let rot_target = {
+        use effectcraft_contracts::ids::{CompId, LayerId, PropertyUid};
+        use effectcraft_contracts::ops::Target;
+        Target::new(CompId::new(cid.0), LayerId::new(lid), PropertyUid::new(rot_uid))
+    };
+    let rsnap = s2.sdk().snapshot_property(&rot_target, CompFrame(150)).expect("rotation snapshot");
+    assert_eq!(rsnap.expression.as_deref(), Some("time * 90"), "the SDK snapshot reports the expression");
+}
+
+/// S06 / S05: a failed export never overwrites a source the project reads. The output guard
+/// refuses the footage file and the project's own file as export targets, and the refused writes
+/// leave both files byte-identical (nothing is opened, truncated or partially written); an
+/// ordinary output path is not protected and writes normally. Under confinement, a path outside
+/// the write root is refused too.
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn s06_a_failed_export_never_touches_a_protected_source() {
+    use effectcraft_engine::color::Label;
+    use effectcraft_engine::confine::Confinement;
+    use effectcraft_project::{Footage, ItemKind};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A footage source with known bytes, read by the project (so the guard protects it).
+    let source = dir.path().join("plate.bin");
+    let original = b"the original footage bytes";
+    std::fs::write(&source, original).expect("write source");
+    let mut s = effectcraft_engine::Session::default();
+    std::sync::Arc::make_mut(&mut s.project).add_item(
+        "plate",
+        Label::Aqua,
+        None,
+        ItemKind::Footage(Footage { path: source.to_string_lossy().into_owned(), has_video: true, ..Default::default() }),
+    );
+    let source_str = source.to_string_lossy().into_owned();
+
+    // The footage source is refused as an export target, and the write never happens.
+    assert!(s.refuse_export(&source_str).is_err(), "the footage source is protected");
+    assert!(s.write_output(&source_str, b"overwrite").is_err(), "writing over the footage source is refused");
+    assert_eq!(std::fs::read(&source).expect("read source"), original, "the protected footage source is byte-identical");
+
+    // The project's own file is protected too.
+    let proj = dir.path().join("proj.ecproj");
+    std::fs::write(&proj, b"project bytes").expect("write proj");
+    s.path = Some(proj.to_string_lossy().into_owned());
+    let proj_str = proj.to_string_lossy().into_owned();
+    assert!(s.refuse_export(&proj_str).is_err(), "the project file is protected");
+    assert!(s.write_output(&proj_str, b"overwrite").is_err(), "writing over the project file is refused");
+    assert_eq!(std::fs::read(&proj).expect("read proj"), b"project bytes", "the project file is untouched");
+
+    // An ordinary output path is not protected: it writes normally.
+    let output = dir.path().join("render.bin");
+    let output_str = output.to_string_lossy().into_owned();
+    assert!(s.refuse_export(&output_str).is_ok(), "an ordinary output is not a source");
+    s.write_output(&output_str, b"a render").expect("an ordinary output writes");
+    assert_eq!(std::fs::read(&output).expect("read output"), b"a render");
+
+    // Under confinement, a path outside the write root is refused (S05's directory limit).
+    let roots = tempfile::tempdir().expect("tempdir2");
+    let write_root = roots.path().join("out");
+    std::fs::create_dir_all(&write_root).expect("write root");
+    let mut confined = effectcraft_engine::Session::default();
+    confined.confine(Confinement::new(std::slice::from_ref(&roots.path().to_path_buf()), std::slice::from_ref(&write_root)).expect("confinement"));
+    let inside = write_root.join("ok.bin").to_string_lossy().into_owned();
+    let outside = roots.path().join("elsewhere.bin").to_string_lossy().into_owned();
+    assert!(confined.check_write_path(&inside).is_ok(), "a path in the write root is allowed");
+    assert!(confined.check_write_path(&outside).is_err(), "a path outside the write root is refused");
+}
+
+/// S06: a project whose layers carry the time mappings a solid layer can hold — an offset
+/// (`start_time`), a fractional stretch and a reversed (negative) stretch — with SDK group key
+/// writes and an interval modifier, saves to `.ecproj`, reopens and re-renders bit-identically.
+/// The mappings, the keys and the modifier all survive, and the stretched layer's effective value
+/// is still the keyed value at its *mapped* layer time with the modifier applied once (not baked).
+#[test]
+fn s06_time_mapping_survives_a_project_round_trip() {
+    use effectcraft_contracts::ops::{ChannelMask, KeyWrite};
+    use effectcraft_contracts::time::CompFrameRange;
+    use effectcraft_engine::keyframe::Value;
+    use effectcraft_engine::project::{LayerId, Project};
+    use effectcraft_engine::time::Tick;
+    use std::sync::Arc;
+
+    let mut s = super::session();
+    s.execute("comp.new", json!({"name": "C", "width": 200, "height": 200, "frameRate": 30, "duration": 8})).unwrap();
+    let cid = s.active_comp_id().unwrap();
+    let mk = |s: &mut effectcraft_engine::Session, name: &str, color: &str| {
+        s.execute("layer.newSolid", json!({"name": name, "color": color, "width": 60, "height": 60})).unwrap()["layer"].as_u64().unwrap()
+    };
+    let normal = mk(&mut s, "Normal", "#ff0000");
+    let stretched = mk(&mut s, "Stretched", "#00ff00");
+    let reversed = mk(&mut s, "Reversed", "#ffff00");
+    let offset = mk(&mut s, "Offset", "#0000ff");
+    // Time mapping: the offset layer starts at 2 s, the stretched plays at half speed, the
+    // reversed one runs backwards.
+    {
+        let p = Arc::make_mut(&mut s.project);
+        let comp = p.comp_mut(cid).unwrap();
+        let o = comp.layer_mut(LayerId(offset)).unwrap();
+        o.start_time = Tick::from_seconds_f64(2.0);
+        o.in_point = Tick::from_seconds_f64(2.0);
+        comp.layer_mut(LayerId(stretched)).unwrap().stretch = 200.0;
+        comp.layer_mut(LayerId(reversed)).unwrap().stretch = -100.0;
+    }
+    s.bump();
+
+    // SDK group key writes on each layer's Scale, and an interval modifier on the stretched one.
+    let keys = |v: f64| {
+        vec![KeyWrite::linear(Tick::ZERO, Value::Vec3([v, v, 100.0])), KeyWrite::linear(Tick::from_seconds_f64(4.0), Value::Vec3([v + 30.0, v + 30.0, 100.0]))]
+    };
+    for (lid, v) in [(normal, 100.0), (stretched, 110.0), (reversed, 120.0), (offset, 130.0)] {
+        let target = s06_scale_target(&s, cid, lid).0;
+        s.sdk().edit().target(target).write_keys(keys(v), false).commit().expect("keys");
+    }
+    let stretched_target = s06_scale_target(&s, cid, stretched).0;
+    s.sdk().edit().target(stretched_target).multiply(CompFrameRange::new(60, 180).expect("range"), ChannelMask::XY, 1.2, false).commit().expect("modifier");
+
+    // Frames spanning the mappings and the modifier's comp-time range.
+    let frames: Vec<Tick> = [0.5, 1.5, 3.0, 5.0, 7.0].iter().map(|&f| Tick::from_seconds_f64(f)).collect();
+    let before: Vec<Vec<u32>> = frames.iter().map(|&t| s06_bits(&s, cid, t)).collect();
+
+    // Save to `.ecproj` and reopen in a fresh session.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("tm.ecproj");
+    std::fs::write(&path, s.project.to_file_json().expect("serialize").as_bytes()).expect("write");
+    let reopened = Project::from_json(&std::fs::read_to_string(&path).expect("read")).expect("deserialize");
+    let mut s2 = super::session();
+    s2.replace_project(reopened, Some(path.to_string_lossy().into_owned()));
+    let after: Vec<Vec<u32>> = frames.iter().map(|&t| s06_bits(&s2, cid, t)).collect();
+    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+        assert_eq!(a, b, "frame {} ({:.1} s) renders identically after reopen", i, frames[i].seconds());
+    }
+
+    // The mappings, the keys and the modifier survived.
+    let comp = s2.project.comp(cid).unwrap();
+    assert_eq!(comp.layer(LayerId(offset)).unwrap().start_time, Tick::from_seconds_f64(2.0), "the offset survived");
+    assert_eq!(comp.layer(LayerId(stretched)).unwrap().stretch, 200.0, "the fractional stretch survived");
+    assert_eq!(comp.layer(LayerId(reversed)).unwrap().stretch, -100.0, "the reversed stretch survived");
+    for lid in [normal, stretched, reversed, offset] {
+        assert_eq!(comp.layer(LayerId(lid)).unwrap().props.prop("transform/scale").unwrap().keys.len(), 2, "keys survived on layer {lid}");
+    }
+    let st = comp.layer(LayerId(stretched)).unwrap();
+    let st_scale = st.props.prop("transform/scale").unwrap();
+    assert_eq!(st_scale.modifiers.len(), 1, "the modifier survived");
+    assert_eq!(st_scale.modifiers[0].factor, 1.2);
+
+    // The stretched layer's effective scale at a comp frame is the keyed value at its mapped layer
+    // time with the modifier applied once — half speed means the layer time runs behind the comp
+    // time, and the modifier is judged on comp time (docs/native-sdk.zh-CN.md §3 A), not baked.
+    let t = Tick::from_seconds_f64(3.0); // comp frame 90, inside the modifier's [60, 180) frames
+    let lt = st.layer_time(t);
+    assert!(lt < t, "half speed: the layer time runs behind the comp time ({:?} < {t:?})", lt.seconds());
+    let keyed = st_scale.value_at(lt);
+    let eff = st_scale.apply_modifiers(t, keyed.clone()).components();
+    let kc = keyed.components();
+    assert!(
+        (eff[0] - kc[0] * 1.2).abs() < 1e-6 && (eff[1] - kc[1] * 1.2).abs() < 1e-6,
+        "the modifier applies once on the mapped keyed value: {eff:?} vs {kc:?}"
+    );
+}
+
+/// S06: a collapsed precomp instance whose Essential Property override lands on a property that
+/// also carries an interval modifier. The modifier applies once on top of the override (the two
+/// frames inside vs outside its comp-time range differ, and a different override moves the box),
+/// and after a `.ecproj` save/reopen the same frames render bit-identically with both the override
+/// and the modifier preserved.
+#[test]
+fn s06_essential_override_and_interval_modifier_round_trip() {
+    use effectcraft_contracts::ids::{CompId, LayerId as CLayerId, PropertyUid};
+    use effectcraft_contracts::ops::{ChannelMask, Target};
+    use effectcraft_contracts::time::CompFrameRange;
+    use effectcraft_engine::project::{LayerId, Project};
+    use effectcraft_engine::time::Tick;
+
+    // Inner comp: a box with an essential position control and an interval modifier on position.
+    let mut s = super::session();
+    s.execute("comp.new", json!({"name": "Inner", "width": 400, "height": 300, "frameRate": 30, "duration": 2})).unwrap();
+    let inner = s.active_comp_id().unwrap();
+    let box_ = s.execute("layer.newSolid", json!({"name": "Box", "color": "#ffffff", "width": 100, "height": 100})).unwrap()["layer"].as_u64().unwrap();
+    s.execute("prop.set", json!({"layer": box_, "path": "transform/position", "value": [200, 150, 0]})).unwrap();
+    let pos_uid = s.project.comp(inner).unwrap().layer(LayerId(box_)).unwrap().props.prop("transform/position").unwrap().uid;
+    let box_target = Target::new(CompId::new(inner.0), CLayerId::new(box_), PropertyUid::new(pos_uid));
+    // The modifier covers the inner comp's first second (frames [0, 30)).
+    s.sdk().edit().target(box_target).multiply(CompFrameRange::new(0, 30).expect("range"), ChannelMask::XY, 1.2, false).commit().expect("modifier");
+    let control = s.execute("essential.addProperty", json!({"layer": box_, "path": "transform/position"})).unwrap()["controls"][0].as_u64().unwrap();
+
+    // Outer comp: a collapsed instance of the inner, with an essential override on position.
+    s.execute("comp.new", json!({"name": "Outer", "width": 400, "height": 300, "frameRate": 30, "duration": 2})).unwrap();
+    let outer = s.active_comp_id().unwrap();
+    let instance = s.execute("layer.addItem", json!({"item": inner.0})).unwrap()["layer"].as_u64().unwrap();
+    s.execute("layer.setSwitch", json!({"layers": [instance], "switch": "collapse", "value": true})).unwrap();
+    let set_override = |s: &mut effectcraft_engine::Session, v: [f64; 3]| {
+        s.execute("layer.select", json!({"layers": [instance]})).unwrap();
+        s.execute("essential.set", json!({"layer": instance, "control": control, "value": v})).unwrap();
+    };
+    set_override(&mut s, [200.0, 150.0, 0.0]);
+
+    let (f10, f40) = (Tick::from_seconds_f64(10.0 / 30.0), Tick::from_seconds_f64(40.0 / 30.0));
+    // Composition: the modifier moves the box on top of the override (the frames inside vs outside
+    // its comp-time range differ), and the box really renders.
+    let comp_10 = s06_bits(&s, outer, f10);
+    let comp_40 = s06_bits(&s, outer, f40);
+    assert_ne!(comp_10, comp_40, "the interval modifier moves the box over the override");
+    assert!(comp_10.iter().any(|&b| b != 0), "the box renders");
+    // The override is really read: a different value moves the box too.
+    set_override(&mut s, [80.0, 60.0, 0.0]);
+    assert_ne!(s06_bits(&s, outer, f10), comp_10, "the essential override affects the render");
+    set_override(&mut s, [200.0, 150.0, 0.0]);
+
+    // The pre-save frames in the final settled state (after the override round trip above).
+    let before_10 = s06_bits(&s, outer, f10);
+    let before_40 = s06_bits(&s, outer, f40);
+
+    // Save to `.ecproj` and reopen in a fresh session.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("ess.ecproj");
+    std::fs::write(&path, s.project.to_file_json().expect("serialize").as_bytes()).expect("write");
+    let reopened = Project::from_json(&std::fs::read_to_string(&path).expect("read")).expect("deserialize");
+    let mut s2 = super::session();
+    s2.replace_project(reopened, Some(path.to_string_lossy().into_owned()));
+
+    // The same frames render bit-identically: the override, the modifier and their composition all
+    // survived the round trip.
+    assert_eq!(s06_bits(&s2, outer, f10), before_10, "frame 10 is identical after reopen");
+    assert_eq!(s06_bits(&s2, outer, f40), before_40, "frame 40 is identical after reopen");
+
+    // The override survived on the instance's essential mirror, and the modifier on the box.
+    let inst = s2.project.comp(outer).unwrap().layer(LayerId(instance)).unwrap();
+    let eg = effectcraft_project::essential::group(inst).expect("the instance has an essential group");
+    let mut override_kept = false;
+    eg.walk("", &mut |_, p| {
+        let c = p.value.components();
+        if (c.first().copied().unwrap_or(f64::NAN) - 200.0).abs() < 1e-6 {
+            override_kept = true;
+        }
+    });
+    assert!(override_kept, "the essential override survived on the instance");
+    let pos = s2.project.comp(inner).unwrap().layer(LayerId(box_)).unwrap().props.prop("transform/position").unwrap();
+    assert_eq!(pos.modifiers.len(), 1, "the interval modifier survived");
+    assert_eq!(pos.modifiers[0].factor, 1.2);
+}

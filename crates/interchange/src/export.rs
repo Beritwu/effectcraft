@@ -302,6 +302,30 @@ impl Exporter<'_> {
         }
     }
 
+    /// Report every interval modifier on the layer properties this exporter copies to clip
+    /// parameters (Transform, Time Remap, audio levels): the interchange formats carry plain
+    /// keyframes, so a persisted `IntervalModifier` (docs/native-sdk.zh-CN.md §3 A) is lost. Named
+    /// per property, never silent (AGENTS.md Rule 15).
+    fn warn_interval_modifiers(&mut self, l: &Layer) {
+        let mut names: Vec<String> = vec![];
+        if let Some(tr) = l.transform() {
+            tr.walk("", &mut |_, p| {
+                if p.has_modifiers() {
+                    names.push(p.name.clone());
+                }
+            });
+        }
+        if let Some(p) = l.props.get("timeRemap").filter(|p| p.has_modifiers()) {
+            names.push(p.name.clone());
+        }
+        if let Some(p) = l.props.prop("audio/levels").filter(|p| p.has_modifiers()) {
+            names.push(p.name.clone());
+        }
+        for name in names {
+            self.warn(format!("layer \"{}\": {name}: interval modifiers are not exported", l.name));
+        }
+    }
+
     /// The bin mirroring a Project panel folder.
     ///
     /// Walks up the folder's parents without recursion: a damaged or hostile project can hold a
@@ -469,6 +493,11 @@ impl Exporter<'_> {
                     {
                         self.warn(format!("layer \"{}\": {w} not exported", l.name));
                     }
+                    // The clip parameters this arm copies carry plain keyframes only, so a
+                    // persisted `IntervalModifier` (docs/native-sdk.zh-CN.md §3 A) would be lost
+                    // silently. Report it (AGENTS.md Rule 15); a pre-rendered or skipped layer
+                    // keeps or drops the whole layer, so only this exported-as-clip path warns.
+                    self.warn_interval_modifiers(l);
                     let item = match &l.source {
                         LayerSource::Footage { item } => match self.p.item(*item).map(|i| &i.kind) {
                             Some(ItemKind::Footage(f)) => Some(self.footage_item(*item, &f.clone())),

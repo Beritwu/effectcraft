@@ -57,6 +57,10 @@ pub enum LossCategory {
     Expressions,
     /// Keyframes written in a simpler form (see the detail lines).
     ApproximatedKeyframes,
+    /// A persisted interval modifier (docs/native-sdk.zh-CN.md §3 A) on a property the exporter
+    /// writes: After Effects has no interval-modifier channel, so the modifier is not written and
+    /// the property renders without it.
+    IntervalModifiers,
     /// A value that is not a finite number or beyond the range of the format (default written).
     InvalidValues,
     /// Frame rate that the format cannot hold exactly, composition size or duration out of range.
@@ -115,6 +119,7 @@ impl LossCategory {
             LossCategory::TransformProperties => "transform properties",
             LossCategory::Expressions => "expressions",
             LossCategory::ApproximatedKeyframes => "approximated keyframes",
+            LossCategory::IntervalModifiers => "interval modifiers",
             LossCategory::InvalidValues => "invalid values",
             LossCategory::CompositionSettings => "composition settings",
             LossCategory::ParentLinks => "parent links",

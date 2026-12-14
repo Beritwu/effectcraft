@@ -2739,6 +2739,7 @@ name = "effectcraft-host"
 version = "0.26.0"
 dependencies = [
  "craft-vectorcraft-format",
+ "effectcraft-contracts",
  "effectcraft-engine",
  "effectcraft-export",
  "effectcraft-expr",

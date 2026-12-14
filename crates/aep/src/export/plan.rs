@@ -963,7 +963,10 @@ pub(crate) fn report_beyond(beyond: bool, what: &str, col: &mut Collector) {
 }
 
 /// Reports keys whose evaluation the format does not keep: muted keys (written as active keys) and
-/// auto-Bezier keys (written with their stored ease, not the slope EffectCraft computes).
+/// auto-Bezier keys (written with their stored ease, not the slope EffectCraft computes). Also the
+/// persisted interval modifiers (docs/native-sdk.zh-CN.md §3 A): After Effects has no
+/// interval-modifier channel, so a modifier on any property is dropped — reported, never silent
+/// (AGENTS.md Rule 15).
 fn report_key_flags(layer: &Layer, what: &str, col: &mut Collector) {
     layer.props.walk("", &mut |_, p| {
         if p.keys.iter().any(|k| k.muted) {
@@ -973,6 +976,9 @@ fn report_key_flags(layer: &Layer, what: &str, col: &mut Collector) {
         let bezier = |k: &Keyframe| k.in_interp == Interp::Bezier || k.out_interp == Interp::Bezier;
         if p.keys.iter().enumerate().any(|(i, k)| k.auto_bezier && bezier(k) && i > 0 && i + 1 < n) {
             col.lose(LossCategory::ApproximatedKeyframes, format!("{what}: '{}': an auto-Bezier key is written with its stored ease", p.name));
+        }
+        if p.has_modifiers() {
+            col.lose(LossCategory::IntervalModifiers, format!("{what}: '{}': interval modifiers are not written", p.name));
         }
     });
 }

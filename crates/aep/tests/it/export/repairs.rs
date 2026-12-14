@@ -135,6 +135,32 @@ fn key_settings_the_export_does_not_keep_are_reported() {
     );
 }
 
+/// A persisted interval modifier (docs/native-sdk.zh-CN.md §3 A) has no After Effects channel, so
+/// the exporter reports it as a loss rather than writing the property without it silently (AGENTS.md
+/// Rule 15). It is refused by default and only written when losses are allowed.
+#[test]
+fn interval_modifiers_on_a_written_property_are_reported() {
+    let (mut p, c, _) = simple();
+    lossless(&p);
+    let modifier = |l: &mut Layer| {
+        l.props.prop_mut("transform/scale").expect("scale").modifiers =
+            vec![effectcraft_project::IntervalModifier { start: secs(1.0), end: secs(3.0), channels: effectcraft_project::IntervalModifier::XY, factor: 1.2 }];
+    };
+    first_layer(&mut p, c, modifier);
+    let r = analyze(&p);
+    assert_eq!(r.count(LossCategory::IntervalModifiers), 1, "{:?}", r.losses);
+    assert!(
+        r.losses
+            .iter()
+            .any(|l| l.category == LossCategory::IntervalModifiers && l.details.iter().any(|d| d.contains("Scale") && d.contains("interval modifiers"))),
+        "{:?}",
+        r.losses
+    );
+    // Refused by default (it would lose the modifier), written only when losses are allowed.
+    assert!(matches!(export(&p, &ExportOptions { allow_losses: false }), Err(AepExportError::Refused(_))));
+    assert!(export(&p, &ExportOptions { allow_losses: true }).is_ok());
+}
+
 #[test]
 fn a_time_stretch_that_moves_a_layer_end_is_reported() {
     let (mut p, c, _) = simple();
