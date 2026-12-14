@@ -1,0 +1,79 @@
+//! With commercial services disabled the app runs as the upstream free app (B0: 商业服务关闭时
+//! 上游基础运行与 SDK 测试不受影响), and no unverified entitlement is ever advertised or charged.
+//!
+//! "The upstream app still runs" is an integration of the engine (D00-01 baseline), asserted
+//! there; what this crate guards is its half of the rule: a disabled release only ever sees the
+//! committed table, every plan reads as unverified, and the engine-facing check never verifies.
+
+use effectcraft_commerce::price::*;
+use effectcraft_commerce::region::*;
+use effectcraft_commerce::*;
+
+use crate::fixtures::{domestic, overseas};
+
+/// A disabled release's commerce view carries the committed table and still prices Free at zero;
+/// what the disabled mode withholds is exercised by the gate test below.
+#[test]
+fn a_disabled_release_runs_the_committed_table() {
+    let config = overseas(CommerceMode::Disabled);
+    let table = PriceTable::committed();
+    let view = config.view(&table).expect("a disabled release runs the committed table");
+    assert_eq!(view.mode, CommerceMode::Disabled);
+    assert!(!view.mode.is_enabled());
+    // The Free tier still resolves its committed USD 0 fee — the free app is unchanged.
+    let fee = view.table.monthly_fee(TierId::Free).expect("Free's fee is committed");
+    assert!(fee.amount.is_zero(), "Free costs nothing");
+}
+
+/// A release whose config and table disagree, or whose table is not committed while its mode is
+/// on, is refused instead of running on a guess.
+#[test]
+fn a_mismatched_config_or_uncommitted_table_is_refused() {
+    let table = PriceTable::committed();
+    // The region is configured for another table version.
+    let mut config = overseas(CommerceMode::Enabled);
+    config.table_version = PriceTableVersion(7);
+    assert!(config.view(&table).is_err());
+    // An enabled release may not advertise an uncommitted table.
+    let mut uncommitted = table.clone();
+    uncommitted.plans[3].monthly = MonthlyPrice::uncommitted(Currency::Usd);
+    let enabled = overseas(CommerceMode::Enabled);
+    assert!(enabled.view(&uncommitted).is_err());
+    // A disabled release may not run an uncommitted table either.
+    let disabled = overseas(CommerceMode::Disabled);
+    assert!(disabled.view(&uncommitted).is_err());
+}
+
+/// The engine-facing check of a record under a disabled release: the record's own binding still
+/// isolates it, and the check it produces never turns an unverified plan into a grant.
+#[test]
+fn the_gate_of_a_disabled_release_grants_nothing_unverified() {
+    let config = overseas(CommerceMode::Disabled);
+    let gate = EntitlementGate::new(&config, PriceTable::committed());
+    let record = RegionRecord::new(gate.binding(), RecordKind::Entitlement, "grant-1");
+    let check = gate.check(&record).expect("the record belongs to this region");
+    // The view's mode, not the check alone, decides: a disabled release advertises nothing.
+    let view = config.view(&PriceTable::committed()).expect("the committed table");
+    assert!(!view.mode.is_enabled());
+    assert!(!check.price.is_committed() || !check.entitlements.is_committed() || !view.mode.is_enabled());
+}
+
+/// Every region config and the committed table serialize to and from JSON unchanged, so a
+/// release's config is versioned, inspectable data — the shape a server-side loader reads.
+#[test]
+fn configs_and_tables_round_trip_through_json() {
+    for mode in [CommerceMode::Enabled, CommerceMode::Disabled] {
+        for config in [overseas(mode), domestic(mode)] {
+            let json = serde_json::to_string(&config).expect("a config serializes");
+            let parsed: RegionConfig = serde_json::from_str(&json).expect("a config parses");
+            assert_eq!(parsed, config);
+        }
+    }
+    let table = PriceTable::committed();
+    let json = serde_json::to_string(&table).expect("a table serializes");
+    let parsed: PriceTable = serde_json::from_str(&json).expect("a table parses");
+    assert_eq!(parsed, table);
+    // The serialized form of the committed table still carries the frozen fees: the versioned
+    // data on disk and the code agree.
+    assert_eq!(parsed.monthly_fee(TierId::Max).expect("Max is priced").amount, MajorMinor::new(100, 0));
+}

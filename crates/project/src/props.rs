@@ -67,6 +67,12 @@ pub struct Property {
     pub value: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<Keyframe>,
+    /// Interval modifiers, applied in stored order on top of the keyed/expression value for
+    /// evaluations inside their comp-time range (`docs/native-sdk.zh-CN.md` §3 A). They are
+    /// part of the project: saved, compared, undone and invalidated with it. Empty (and absent
+    /// from older files) for untouched properties.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<IntervalModifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expr: Option<Expression>,
     #[serde(default)]
@@ -91,6 +97,57 @@ pub struct Property {
     pub static_only: bool,
 }
 
+/// A persisted interval modifier: multiply the selected numeric channels of a property by
+/// `factor` for every evaluation at a composition time inside `[start, end)`. Stored in comp
+/// ticks so the range is judged on the composition clock, not on layer time, even on an offset,
+/// stretched, reversed or remapped layer. The original keys and expression stay; rendering,
+/// queries, previews and export all apply the modifier once, after expression evaluation and
+/// before geometry transforms.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IntervalModifier {
+    /// First comp tick in the range (inclusive).
+    pub start: Tick,
+    /// End comp tick (exclusive).
+    pub end: Tick,
+    /// Channels to scale: bit 0 = x, 1 = y, 2 = z, 3 = w.
+    pub channels: u8,
+    pub factor: f64,
+}
+
+impl IntervalModifier {
+    pub const X: u8 = 0b0001;
+    pub const Y: u8 = 0b0010;
+    pub const Z: u8 = 0b0100;
+    pub const W: u8 = 0b1000;
+    pub const XY: u8 = 0b0011;
+    pub const ALL: u8 = 0b1111;
+
+    /// Whether the range is well-formed (a non-empty, finite interval and a finite factor).
+    pub fn is_valid(&self) -> bool {
+        self.start < self.end && self.factor.is_finite() && self.channels & 0b1111 != 0
+    }
+
+    /// Whether `comp_time` falls in the half-open range.
+    pub fn contains(&self, comp_time: Tick) -> bool {
+        self.start <= comp_time && comp_time < self.end
+    }
+
+    /// The value with this modifier applied (a no-op for non-numeric values).
+    pub fn apply(&self, v: Value) -> Value {
+        let dims = v.dims();
+        if dims == 0 || !v.interpolates() {
+            return v;
+        }
+        let mut c = v.components();
+        for (i, x) in c.iter_mut().enumerate() {
+            if i < 8 && self.channels & (1 << i) != 0 {
+                *x *= self.factor;
+            }
+        }
+        v.with_components(&c)
+    }
+}
+
 impl Property {
     pub fn new(uid: Uid, match_id: &str, name: &str, value: Value) -> Property {
         let hold_only = !value.interpolates();
@@ -100,6 +157,7 @@ impl Property {
             name: name.into(),
             value,
             keys: vec![],
+            modifiers: vec![],
             expr: None,
             ui: ParamUi::Number,
             spatial: false,
@@ -149,6 +207,29 @@ impl Property {
             }
             effectcraft_keyframe::set_key(&mut self.keys, k);
         }
+    }
+    /// Whether any interval modifier is stored (it reaches static, keyed and expression-driven
+    /// values alike).
+    pub fn has_modifiers(&self) -> bool {
+        !self.modifiers.is_empty()
+    }
+
+    /// The evaluated value with the interval modifiers of this property applied for `comp_time`:
+    /// keyframes and expression first (the caller does that), then the modifiers in stored order.
+    /// This is the one place the modifier semantics live; rendering, queries, previews and export
+    /// call it through `EvalCtx`.
+    pub fn apply_modifiers(&self, comp_time: Tick, v: Value) -> Value {
+        let mut v = v;
+        for m in &self.modifiers {
+            if m.contains(comp_time) {
+                v = m.apply(v);
+            }
+        }
+        v
+    }
+    /// Whether an interval modifier changes the value at `comp_time`.
+    pub fn modulates_at(&self, comp_time: Tick) -> bool {
+        self.modifiers.iter().any(|m| m.contains(comp_time))
     }
     /// Toggle the stopwatch: on → one key at `t` with the current value; off → keep value at `t`.
     pub fn set_animated(&mut self, on: bool, t: Tick) {

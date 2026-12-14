@@ -633,6 +633,8 @@ fn get(s: &mut Session, p: &Value) -> Result<Value> {
     // disabled by its syntax error (prop.setExpression) reports that error.
     if let Some(e) = pr.expr.as_ref().filter(|e| !e.enabled && !e.text.trim().is_empty()) {
         out["evaluated"] = raw.to_json();
+        // A disabled expression renders the keyed value; modifiers still apply on top.
+        out["effective"] = pr.apply_modifiers(t, raw.clone()).to_json();
         if let Some(err) = s.expr_check.and_then(|check| check(&e.text).err()) {
             out["expressionError"] = json!(err);
         }
@@ -643,12 +645,21 @@ fn get(s: &mut Session, p: &Value) -> Result<Value> {
         // renders and as `expr.errors` reports it (#3231).
         let ctx = super::expr_tools::eval_ctx(s, cid, comp, t);
         match h.eval(&ctx, l, pr, &raw) {
-            Ok(v) => out["evaluated"] = v.to_json(),
+            Ok(v) => {
+                out["evaluated"] = v.to_json();
+                // The truly effective value: the expression result with the interval
+                // modifiers of the range applied (docs/native-sdk.zh-CN.md §3).
+                out["effective"] = pr.apply_modifiers(t, v).to_json();
+            }
             Err(e) => {
                 out["evaluated"] = raw.to_json();
+                out["effective"] = pr.apply_modifiers(t, raw.clone()).to_json();
                 out["expressionError"] = json!(e);
             }
         }
+    } else {
+        // No expression: the keyed/static value with the interval modifiers applied.
+        out["effective"] = pr.apply_modifiers(t, raw.clone()).to_json();
     }
     Ok(out)
 }

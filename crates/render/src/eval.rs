@@ -68,18 +68,22 @@ impl<'a> EvalCtx<'a> {
         };
         Cow::Owned(o.effective_property(prop))
     }
-    /// Value of a property at the context time (keyframes, then expression).
+    /// Value of a property at the context time (keyframes, then expression, then interval
+    /// modifiers). Modifiers are judged on composition time: an offset, stretched or reversed
+    /// layer still scales its values in the comp-time range the user selected.
     pub fn value(&self, layer: &Layer, prop: &Property) -> Value {
         // A collapsed precomp instance's Essential Property override replaces the base value;
         // its expression (if any) still runs, and sees the overrides of this context.
         if let Some(o) = self.property_overrides.iter().rev().find(|o| o.layer == layer.id && o.prop == prop.uid) {
             let v = o.value_at_layer_time(prop, layer.layer_time(self.time));
-            if prop.has_expression()
+            let v = if prop.has_expression()
                 && let Some(h) = self.expr
             {
-                return h.eval(self, layer, prop, &v).unwrap_or(v);
-            }
-            return v;
+                h.eval(self, layer, prop, &v).unwrap_or(v)
+            } else {
+                v
+            };
+            return prop.apply_modifiers(self.time, v);
         }
         // Separated Position reads as the combination of X/Y/Z Position.
         if prop.match_id == "position"
@@ -89,7 +93,9 @@ impl<'a> EvalCtx<'a> {
         {
             let z = tr.get("positionZ").map(|p| self.value(layer, p).as_f64()).unwrap_or(0.0);
             let y = tr.get("positionY").map(|p| self.value(layer, p).as_f64()).unwrap_or(0.0);
-            return Value::Vec3([self.value(layer, px).as_f64(), y, z]);
+            let v = Value::Vec3([self.value(layer, px).as_f64(), y, z]);
+            // The combined value carries the range modifier of the Position property itself.
+            return prop.apply_modifiers(self.time, v);
         }
         self.value_at_layer_time(layer, prop, layer.layer_time(self.time))
     }
@@ -104,12 +110,14 @@ impl<'a> EvalCtx<'a> {
             .rev()
             .find(|o| o.layer == layer.id && o.prop == prop.uid)
             .map_or_else(|| prop.value_at(lt), |o| o.value_at_layer_time(prop, lt));
-        if prop.has_expression()
+        let v = if prop.has_expression()
             && let Some(h) = self.expr
         {
-            return h.eval(self, layer, prop, &v).unwrap_or(v);
-        }
-        v
+            h.eval(self, layer, prop, &v).unwrap_or(v)
+        } else {
+            v
+        };
+        prop.apply_modifiers(self.time, v)
     }
     pub fn group_value(&self, layer: &Layer, g: &PropGroup, m: &str) -> Option<Value> {
         g.get(m).map(|p| self.value(layer, p))

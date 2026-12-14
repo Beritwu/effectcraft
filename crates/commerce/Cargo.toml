@@ -1,0 +1,15 @@
+[package]
+name = "effectcraft-commerce"
+description = "Region-isolated release configuration and the versioned entitlement price table (docs/development/D06-billing, B0). Test fixtures only; no payment logic."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

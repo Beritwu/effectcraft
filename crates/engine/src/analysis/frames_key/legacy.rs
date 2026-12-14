@@ -4,49 +4,87 @@
 
 use effectcraft_keyframe::Value;
 use effectcraft_project::{Footage, GroupKind, ItemId, ItemKind, Layer, LayerSource, Node, ParamUi, Project, PropGroup, Property, Uid};
+use effectcraft_time::FrameRate;
 
 use super::fnv;
 
 /// The signatures a saved key of `layer` may have been made from. The footage's availability is
 /// tried both ways: those releases hashed it, though it isn't part of the footage (#3534). Before
 /// `Footage::placed_page` was added in 0.23, the footage text ended without that field.
+///
+/// The first entry is the layer's signature text hashed as it is today; each following entry is
+/// the same text with the `Debug` words the interval modifiers added (`modifiers: [], `, and the
+/// `shown_dims`/`static_only` words that came with the era) removed — a saved key predates them,
+/// and a signature is a hash, so its input text cannot be recovered from it.
 pub(crate) fn signatures(p: &Project, comp: ItemId, layer: &Layer) -> Vec<String> {
-    let src = match &layer.source {
+    let rate = p.comp(comp).map(|c| c.frame_rate).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    match &layer.source {
         LayerSource::Footage { item } | LayerSource::Solid { item } | LayerSource::Comp { item } => match p.item(*item).map(|i| &i.kind) {
             Some(ItemKind::Footage(f)) => {
-                let mut out = Vec::with_capacity(4);
                 for missing in [false, true] {
-                    out.push(signature_with_source(p, comp, layer, &footage_text(f, missing, true)));
+                    out.extend(signature_variants(layer, &footage_text(f, missing, true), rate));
                     if matches!(layer.source, LayerSource::Footage { .. }) && !f.placed_page {
-                        out.push(signature_with_source(p, comp, layer, &footage_text(f, missing, false)));
+                        out.extend(signature_variants(layer, &footage_text(f, missing, false), rate));
                     }
                 }
-                return out;
             }
-            Some(ItemKind::Solid(s)) => format!("{s:?}"),
-            Some(ItemKind::Comp(c)) => format!("{}x{}@{:?}/{:?}", c.width, c.height, c.frame_rate, c.duration),
-            _ => String::new(),
+            Some(ItemKind::Solid(s)) => out.push(format!("{s:?}")),
+            Some(ItemKind::Comp(c)) => out.push(format!("{}x{}@{:?}/{:?}", c.width, c.height, c.frame_rate, c.duration)),
+            _ => {}
         },
-        _ => String::new(),
-    };
-    vec![signature_with_source(p, comp, layer, &src)]
+        _ => {}
+    }
+    out
+}
+
+/// The layer's signature text as today's builds hash it, then as a pre-modifier build hashed it:
+/// the `Debug` words the interval-modifier era added to `Property`, `PropGroup` and `Keyframe`.
+fn signature_variants(layer: &Layer, src: &str, rate: FrameRate) -> Vec<String> {
+    let text = format!(
+        "{:?}|{src}|{:?}|{:?}|{:?}|{}|{:?}|{:?}",
+        layer.source,
+        layer.in_point,
+        layer.out_point,
+        layer.start_time,
+        layer.stretch,
+        layer.props.get("timeRemap"),
+        rate
+    );
+    let mut out = vec![format!("{:016x}", fnv(&text))];
+    // The only word the interval-modifier era added to the derived `Debug` text is
+    // `modifiers: [], ` (an empty list on every property a pre-modifier build saved); the
+    // other flags were already there and are part of the pinned keys.
+    let legacy = text.replace("modifiers: [], ", "");
+    let hex = format!("{:016x}", fnv(&legacy));
+    if !out.contains(&hex) {
+        out.push(hex);
+    }
+    out
 }
 
 /// A Roto Brush Input Key as 0.22–0.24 made it from a [`signatures`] entry, for a layer of
-/// `layer_size` (layer pixels).
+/// `layer_size` (layer pixels). The masks and the effects above are hashed as those releases
+/// saw them: the interval-modifier era's `modifiers: [], ` word is stripped from their derived
+/// `Debug` text, as [`signature_variants`] does from the signature text.
 pub(crate) fn input_key_of(mut s: String, layer: &Layer, uid: Uid, layer_size: [f64; 2]) -> String {
     if let Some(m) = layer.masks() {
-        s.push_str(&format!("{m:?}"));
+        s.push_str(&legacy_text(&format!("{m:?}")));
     }
     if let Some(fx) = layer.effects() {
         for g in fx.groups() {
             if g.uid == uid {
                 break;
             }
-            s.push_str(&effect_text(g, layer_size));
+            s.push_str(&legacy_text(&effect_text(g, layer_size)));
         }
     }
     format!("{:016x}", fnv(&s))
+}
+
+/// The derived `Debug` text as a build before the interval modifiers wrote it.
+fn legacy_text(text: &str) -> String {
+    text.replace("modifiers: [], ", "")
 }
 
 /// Slider ranges as 0.22–0.24 gave them, for parameters whose range has changed since, as
@@ -434,20 +472,6 @@ impl std::fmt::Debug for FootageText<'_> {
         }
         d.finish()
     }
-}
-
-fn signature_with_source(p: &Project, comp: ItemId, layer: &Layer, src: &str) -> String {
-    let rate = p.comp(comp).map(|c| format!("{:?}", c.frame_rate)).unwrap_or_default();
-    let s = format!(
-        "{:?}|{src}|{:?}|{:?}|{:?}|{}|{:?}|{rate}",
-        layer.source,
-        layer.in_point,
-        layer.out_point,
-        layer.start_time,
-        layer.stretch,
-        layer.props.get("timeRemap")
-    );
-    format!("{:016x}", fnv(&s))
 }
 
 #[cfg(test)]
