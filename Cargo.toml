@@ -66,6 +66,8 @@ effectcraft-automation = { path = "crates/automation" }
 effectcraft-script = { path = "crates/script" }
 effectcraft-plugin = { path = "crates/plugin" }
 effectcraft-helper-host = { path = "crates/helper-host" }
+# Shared typed contracts (D00-02): nothing in the default app chain depends on it yet.
+effectcraft-contracts = { path = "crates/contracts" }
 
 # foundation
 thiserror = "2"

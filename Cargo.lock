@@ -2575,6 +2575,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "effectcraft-contracts"
+version = "0.26.0"
+dependencies = [
+ "effectcraft-keyframe",
+ "effectcraft-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "effectcraft-effects"
 version = "0.26.0"
 dependencies = [

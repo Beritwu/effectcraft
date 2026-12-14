@@ -49,6 +49,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("time", 0),
     ("geom", 0),
     ("color", 0),
+    ("contracts", 1),
     ("testkit", 0),
     ("raster", 1),
     ("keyframe", 1),
@@ -88,6 +89,7 @@ const LAYERS: &[(&str, u8)] = &[
 const SAME_LAYER: &[(&str, &str)] = &[
     ("path", "keyframe"),
     ("path", "raster"),
+    ("contracts", "keyframe"),
     ("text", "path"),
     ("pdf", "svg"),
     ("pdf", "text"),
