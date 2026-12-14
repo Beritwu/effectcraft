@@ -45,6 +45,7 @@ cpal or muda. Everything in L0 to L4, the egui UI and the web app also build for
 | L4 | `engine` | `Session`: project, branching undo history, editor state, the command registry and menus, the ScriptUI window model (`scriptui`), and the typed in-process SDK (`sdk`: plans, previews, receipts over `effectcraft-contracts`) |
 | L4 | `script` | Scripting: JavaScript (boa) with an After Effects-style object model (`app.project`, comps, layers, properties, render queue) and ScriptUI (dialogs, palettes, dockable panels; script-host threads so dialogs block `show()`), whose edits run engine commands; AE match names |
 | L4 | `host` | A fully wired `Session` (media, expressions, scripting, WebAssembly plug-ins, exporter) for the frontends |
+| L5 | `sdk-client` | The external SDK (D03-01): a loopback wire protocol over `Session::sdk()` (typed server + client, session-scoped token, one reused connection) and client-side Code Mode — plans cross the process boundary as typed contract data, never as code |
 | L5 | `ui-egui` | The desktop interface: docking, panels, viewer, timeline, graph editor, dialogs, control channel |
 | L5 | `automation` | The MCP server, headless or bridged to the running app |
 | L6 | apps `effectcraft`, `effectcraft-cli`, `effectcraft-web` | Desktop app; command-line tool (render, exec, get/set, MCP); the browser app (wasm32, [web.md](web.md)) |

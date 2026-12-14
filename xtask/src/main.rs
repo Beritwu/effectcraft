@@ -78,6 +78,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("engine", 4),
     ("script", 4),
     ("host", 4),
+    ("sdk-client", 5),
     ("ui-egui", 5),
     ("automation", 5),
     ("effectcraft", 6),

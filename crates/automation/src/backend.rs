@@ -171,6 +171,57 @@ impl Backend {
         self.confinement.as_ref()
     }
 
+    /// Run one typed SDK request (D03-05): the headless backend enters [`Session::sdk`] directly
+    /// ([`crate::sdk::sdk_request`], zero legacy dispatch); the bridge backend forwards the same
+    /// canonical JSON to the app's `sdk.*` control method. An app without the typed SDK control
+    /// channel is refused with an explicit capability error — never a silent fallback to per-frame
+    /// legacy commands.
+    pub fn sdk(&mut self, method: &str, params: Value) -> Result<Value> {
+        if let Some(inner) = self.routed()? {
+            return lock(&inner).sdk(method, params);
+        }
+        match &mut self.target {
+            Target::Headless(s) => crate::sdk::sdk_request(s, method, &params),
+            Target::Bridge(b) => {
+                let forwarded = b.call(&format!("sdk.{method}"), if params.is_null() { json!({}) } else { params });
+                match forwarded {
+                    Err(e) if crate::sdk::bridge_lacks_sdk(&e) => Err(Error::App(format!(
+                        "the bridged app does not expose the typed SDK (`sdk.{method}`); nothing was dispatched and no per-frame fallback ran — use a headless session (`effectcraft-cli mcp --headless`) or an app build with the SDK control channel"
+                    ))),
+                    other => other.map_err(crate::sdk::bridge_error),
+                }
+            }
+            Target::Live(_) => Err(Error::Other(UNROUTED.into())),
+        }
+    }
+
+    /// Check `path` for reading through the session's confinement (S05): a confined headless
+    /// session refuses a path outside its automation roots with the typed `PolicyRefused`
+    /// ([`SdkSession::check_read_path`](effectcraft_engine::sdk)); an unconfined one reads
+    /// anywhere. On the bridge, the command's own confinement decides when roots were given.
+    pub fn check_read_path(&mut self, path: &str) -> Result<std::path::PathBuf> {
+        if let Some(inner) = self.routed()? {
+            return lock(&inner).check_read_path(path);
+        }
+        match self.session() {
+            Some(s) => s.sdk().check_read_path(path).map_err(Error::Sdk),
+            None => confined_check(self.confinement.as_ref(), path, crate::confine::Access::Read),
+        }
+    }
+
+    /// Check `path` for writing through the session's confinement (S05): the write roots and the
+    /// files the project reads (a footage file, a proxy, the project file itself —
+    /// [`Session::refuse_export`]) decide; a refusal is the typed `PolicyRefused`.
+    pub fn check_write_path(&mut self, path: &str) -> Result<std::path::PathBuf> {
+        if let Some(inner) = self.routed()? {
+            return lock(&inner).check_write_path(path);
+        }
+        match self.session() {
+            Some(s) => s.sdk().check_write_path(path).map_err(Error::Sdk),
+            None => confined_check(self.confinement.as_ref(), path, crate::confine::Access::Write),
+        }
+    }
+
     /// Whether the window's tools may work here: a bridge, or the live backend, which may reach
     /// the open window.
     pub fn is_bridge(&self) -> bool {
@@ -410,6 +461,16 @@ pub(crate) fn narrow_folders(mut answer: Value, confinement: &Confinement) -> Va
 
 pub(crate) fn lock(inner: &std::sync::Mutex<Backend>) -> std::sync::MutexGuard<'_, Backend> {
     inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A path check on the bridge: the command's own confinement decides when roots were given; the
+/// app's channel decides otherwise (the open window and the deprecated `--bridge` enforce their
+/// own policy there).
+fn confined_check(confinement: Option<&Confinement>, path: &str, access: crate::confine::Access) -> Result<std::path::PathBuf> {
+    match confinement {
+        Some(c) => Ok(c.check(path, access)?),
+        None => std::path::absolute(path).map_err(|e| Error::BadArgs(format!("cannot resolve {path}: {e}"))),
+    }
 }
 
 /// A live backend runs nothing itself: [`Backend::routed`] hands each call on first.

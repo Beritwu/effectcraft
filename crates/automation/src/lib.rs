@@ -25,6 +25,7 @@ pub mod bridge;
 pub mod confine;
 pub mod control_token;
 mod long_job;
+pub mod sdk;
 pub mod server;
 pub mod sheet;
 pub mod tools;
@@ -46,6 +47,11 @@ pub enum Error {
     Denied(String),
     #[error(transparent)]
     Engine(#[from] effectcraft_engine::EngineError),
+    /// A typed SDK refusal (D03-05): the canonical `effectcraft-contracts` error behind an `sdk_*`
+    /// tool. The MCP result carries its JSON, so a client reads the same typed refusal the
+    /// in-process SDK answers; nothing was published by any of them.
+    #[error("{0}")]
+    Sdk(effectcraft_contracts::error::SdkError),
     /// Transport problem talking to the desktop app.
     #[error("bridge: {0}")]
     Bridge(String),
@@ -109,5 +115,7 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod agents_tests;
+#[cfg(test)]
+mod sdk_tests;
 #[cfg(test)]
 mod tests;

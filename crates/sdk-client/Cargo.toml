@@ -1,0 +1,22 @@
+[package]
+name = "effectcraft-sdk-client"
+description = "EffectCraft external SDK (D03-01): a loopback wire protocol over `Session::sdk()` (typed server + client) and client-side Code Mode — plans cross the process boundary as typed contract data, never as code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+effectcraft-contracts = { workspace = true }
+effectcraft-engine = { workspace = true }
+effectcraft-time = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+effectcraft-host = { workspace = true }
+memory-stats = { workspace = true }
+sha2 = "0.10"
