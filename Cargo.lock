@@ -2682,6 +2682,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "effectcraft-filmcraft"
+version = "0.26.0"
+dependencies = [
+ "effectcraft-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "effectcraft-geom"
 version = "0.26.0"
 dependencies = [

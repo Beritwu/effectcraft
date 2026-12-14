@@ -74,6 +74,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("plugin", 3),
     ("helper-host", 3),
     ("interchange", 3),
+    ("filmcraft", 3),
     ("engine", 4),
     ("script", 4),
     ("host", 4),

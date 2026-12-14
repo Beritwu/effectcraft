@@ -66,6 +66,8 @@ effectcraft-automation = { path = "crates/automation" }
 effectcraft-script = { path = "crates/script" }
 effectcraft-plugin = { path = "crates/plugin" }
 effectcraft-helper-host = { path = "crates/helper-host" }
+# Optional FilmCraft editing baseline (D00-03): nothing in the default app chain depends on it.
+effectcraft-filmcraft = { path = "crates/filmcraft" }
 
 # foundation
 thiserror = "2"
