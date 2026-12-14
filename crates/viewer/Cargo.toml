@@ -25,4 +25,5 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 effectcraft-host = { workspace = true }
+effectcraft-media = { workspace = true }
 serde_json = { workspace = true }

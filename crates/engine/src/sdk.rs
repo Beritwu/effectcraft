@@ -33,16 +33,18 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use effectcraft_contracts::error::{ErrorCode, SdkError};
-use effectcraft_contracts::ids::{PlanId, ProjectEpoch, PropertyUid, RequestId, Revision, SessionId};
+use effectcraft_contracts::ids::{CompId, PlanId, ProjectEpoch, PropertyUid, RequestId, Revision, SessionId};
 use effectcraft_contracts::ops::{ChannelMask, ControlFrame, EditPlan, KeyInterp, KeyWrite, Operation, PlanPreview, PreviewChange, Target};
 use effectcraft_contracts::receipt::{AppliedChange, EditReceipt, EditStatus, UndoRef, Warning};
-use effectcraft_contracts::refs::{Capability, CapabilityId, CapabilityTable, PlanRef};
+use effectcraft_contracts::refs::{Capability, CapabilityId, CapabilityTable, PlanRef, SelectionRef};
 use effectcraft_contracts::time::{CompFrame, CompFrameRange, LayerTick, TimeRecord};
 use effectcraft_keyframe::{Ease, Interp, Value};
+use effectcraft_project::render_queue::{AudioFormat, AudioOutput, OutputFormat, OutputModule, RenderQueueItem, RenderSettings, TimeSpan};
 use effectcraft_project::{Comp, ItemId, Project};
 use effectcraft_time::Tick;
 
 use crate::plan::{self, ApplyReport, PlanError, PlanOp, PlanTarget};
+use crate::render_queue::ExportJob;
 use crate::{EngineError, Session};
 
 /// The contract/runtime API version every capability of [`SdkSession::capabilities`] reports
@@ -259,6 +261,14 @@ impl<'a> SdkSession<'a> {
     /// project, the undo history, the modified flag and the derived `*_pending` queues are never
     /// touched, and no receipt is stored: a preview publishes nothing.
     pub fn preview(&mut self, edit_plan: &EditPlan) -> Result<PlanPreview, SdkError> {
+        self.preview_with_frames(edit_plan, &[])
+    }
+
+    /// [`SdkSession::preview`] with on-demand control frames added to the boundary probes
+    /// (D03-02: the numeric bar and the agent may ask for extra frames to compare; the
+    /// `start-1`, `start`, `end-1`, `end` probes are always sampled, and the answer stays bounded
+    /// by [`MAX_CONTROL_FRAMES`] samples).
+    pub fn preview_with_frames(&mut self, edit_plan: &EditPlan, extra_frames: &[CompFrame]) -> Result<PlanPreview, SdkError> {
         let (pt, ops, fingerprint) = resolve(edit_plan)?;
         let baseline = Revision::new(self.session.revision);
         // A plan whose baseline moved on is refused here, before anything is stored: previewing it
@@ -277,7 +287,7 @@ impl<'a> SdkSession<'a> {
         plan::apply(&mut work, &pt, &ops).map_err(|e| sdk_error(&e, &edit_plan.target, baseline))?;
         let id = PlanId::new(NEXT_PLAN_ID.fetch_add(1, Ordering::Relaxed));
         let plan_ref = PlanRef { id, fingerprint: fingerprint.clone(), session: self.session.session_id.clone(), epoch: self.session.project_epoch, baseline };
-        let report = build_preview(self.session, edit_plan, &pt, &ops, &work, plan_ref);
+        let report = build_preview(self.session, edit_plan, &pt, &ops, &work, plan_ref, extra_frames);
         self.session.sdk_plans.insert(id, PreparedPlan { plan: edit_plan.clone(), fingerprint, target: pt, ops });
         // Bounded store: the oldest prepared plan is evicted first (its reference then fails as
         // any expired one does).
@@ -339,6 +349,45 @@ impl<'a> SdkSession<'a> {
         publish(self.session, &plan, &target, &ops, &fingerprint)
     }
 
+    /// What a prepared plan carries without consuming it (D03-02): the request id it was
+    /// previewed under, its fingerprint and its baseline, re-checked exactly like the commit
+    /// re-checks them. An apply caller validates its own request id and expected revision against
+    /// it and gets the typed refusal — publishing and consuming nothing — before it commits.
+    pub fn inspect_plan(&self, plan_ref: &PlanRef) -> Result<PreparedPlanInfo, SdkError> {
+        // The same binding order as `commit_preview`: the session/generation refusal first, then
+        // the plan's existence and fingerprint.
+        if plan_ref.session != self.session.session_id || plan_ref.epoch != self.session.project_epoch {
+            return Err(SdkError::new(
+                ErrorCode::WrongEpoch,
+                format!(
+                    "the plan reference names session `{}` generation {} (this session is `{}` generation {}); the project was replaced or the reference came from another session",
+                    plan_ref.session, plan_ref.epoch, self.session.session_id, self.session.project_epoch
+                ),
+            )
+            .suggest("re-preview"));
+        }
+        let revision = Revision::new(self.session.revision);
+        let prepared = self.session.sdk_plans.get(&plan_ref.id).ok_or_else(|| {
+            SdkError::new(ErrorCode::StalePlan, format!("plan `{}` is unknown, already committed or expired; preview it again", plan_ref.id))
+                .at_revision(revision)
+                .suggest("re-preview")
+        })?;
+        if prepared.fingerprint != plan_ref.fingerprint {
+            return Err(SdkError::new(
+                ErrorCode::StalePlan,
+                "the plan reference's fingerprint does not match the prepared plan; a reference cannot stand in for another plan",
+            )
+            .suggest("re-preview"));
+        }
+        Ok(PreparedPlanInfo {
+            request_id: prepared.plan.request_id.clone(),
+            fingerprint: prepared.fingerprint.clone(),
+            baseline: plan_ref.baseline,
+            session: plan_ref.session.clone(),
+            epoch: plan_ref.epoch,
+        })
+    }
+
     /// Undo one step (the whole plan it published, as one user undo). `Err` when the history is
     /// empty or a script render is running: nothing changes.
     pub fn undo(&mut self) -> Result<Revision, SdkError> {
@@ -360,6 +409,353 @@ impl<'a> SdkSession<'a> {
     /// and the scripting write setting all decide; a refusal is [`ErrorCode::PolicyRefused`].
     pub fn check_write_path(&self, path: &str) -> Result<PathBuf, SdkError> {
         self.session.check_write_path(path).map_err(policy_refused)
+    }
+}
+
+/// The baseline an edit plan is built and committed on (docs/agent-viewer.zh-CN.md §4.3): the
+/// session, the project generation and the revision the caller read. A replacement advances the
+/// generation, so every baseline of an earlier generation answers [`ErrorCode::WrongEpoch`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EditBaseline {
+    pub session: SessionId,
+    pub epoch: ProjectEpoch,
+    pub revision: Revision,
+}
+
+impl EditBaseline {
+    /// The live baseline of `session`: its identity, generation and current revision.
+    pub fn of(session: &Session) -> Self {
+        Self { session: session.session_id.clone(), epoch: session.project_epoch, revision: Revision::new(session.revision) }
+    }
+
+    /// Whether this baseline still names the live session and project generation.
+    pub fn check(&self, session: &Session) -> Result<(), SdkError> {
+        if self.session != session.session_id || self.epoch != session.project_epoch {
+            return Err(SdkError::new(
+                ErrorCode::WrongEpoch,
+                format!(
+                    "the baseline names session `{}` generation {} (this session is `{}` generation {}); the project was replaced or the baseline came from another session",
+                    self.session, self.epoch, session.session_id, session.project_epoch
+                ),
+            )
+            .suggest("re-read"));
+        }
+        Ok(())
+    }
+}
+
+/// One change asked on a shared selection (D03-02): the numeric bar's "× factor" field or an
+/// agent's typed operation. Both entry paths build the one [`EditPlan`] from it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum SelectionChange {
+    /// Multiply the selected numeric channels by `factor` inside the range; `overwrite` replaces
+    /// a different modifier on the same range and channels instead of refusing the range.
+    Multiply {
+        channels: ChannelMask,
+        factor: f64,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Replace or add the given keys in one operation; `overwrite` replaces existing keys at the
+    /// same layer times instead of refusing them.
+    WriteKeys {
+        keys: Vec<KeyWrite>,
+        #[serde(default)]
+        overwrite: bool,
+    },
+}
+
+impl SelectionChange {
+    /// The operation this change carries over `range`.
+    pub fn operation(&self, range: CompFrameRange) -> Operation {
+        match self {
+            Self::Multiply { channels, factor, overwrite } => Operation::Multiply { range, channels: *channels, factor: *factor, overwrite: *overwrite },
+            Self::WriteKeys { keys, overwrite } => Operation::WriteKeys { keys: keys.clone(), overwrite: *overwrite },
+        }
+    }
+}
+
+/// What a prepared plan carries, as [`SdkSession::inspect_plan`] reports it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PreparedPlanInfo {
+    /// The request id the plan was previewed under (the commit's deduplication key).
+    pub request_id: RequestId,
+    /// The intent digest the [`PlanRef`] carries.
+    pub fingerprint: String,
+    /// The revision the plan was previewed against.
+    pub baseline: Revision,
+    pub session: SessionId,
+    pub epoch: ProjectEpoch,
+}
+
+/// Build the one [`EditPlan`] the Viewer numeric bar and the External SDK Agent both submit
+/// (D03-02 / A04 parity: the same function over the same [`SelectionRef`], range, baseline and
+/// change builds the same plan on both paths). Every refusal publishes nothing: a selection or
+/// baseline from another session or generation ([`ErrorCode::WrongEpoch`]), a target whose
+/// composition is not the selection's or whose layer the selection does not confirm
+/// ([`ErrorCode::UnknownTarget`] / [`ErrorCode::StaleSelection`]), a nested instance path
+/// ([`ErrorCode::UnsupportedMapping`]) and an empty or inverted range ([`ErrorCode::InvalidRange`])
+/// are all typed refusals, never a silent retarget.
+pub fn plan_from_selection(
+    selection: &SelectionRef,
+    target: &Target,
+    range: Option<CompFrameRange>,
+    change: &SelectionChange,
+    request_id: RequestId,
+    baseline: &EditBaseline,
+) -> Result<EditPlan, SdkError> {
+    // The selection and the baseline name the same live session and generation.
+    if selection.session != baseline.session || selection.epoch != baseline.epoch {
+        return Err(SdkError::new(
+            ErrorCode::WrongEpoch,
+            format!(
+                "the selection names session `{}` generation {} but the baseline names session `{}` generation {}",
+                selection.session, selection.epoch, baseline.session, baseline.epoch
+            ),
+        )
+        .at_target(target)
+        .suggest("re-read"));
+    }
+    if target.comp != selection.comp {
+        return Err(SdkError::new(ErrorCode::UnknownTarget, format!("the target's composition {} is not the selection's {}", target.comp, selection.comp))
+            .at_target(target)
+            .suggest("re-pick"));
+    }
+    if !target.instance.is_root() {
+        return Err(SdkError::new(
+            ErrorCode::UnsupportedMapping,
+            "nested instance paths are not resolved yet; target the composition's own layer (an empty or root instance path)",
+        )
+        .at_target(target)
+        .suggest("re-read"));
+    }
+    // The layer must be one the selection's confirmed objects carry: a stale selection (the object
+    // deleted or replaced) is refused, never resolved to another layer, a name or a list position.
+    if !selection.objects.iter().any(|o| o.layer == target.layer) {
+        return Err(SdkError::new(
+            ErrorCode::StaleSelection,
+            format!("the selection does not confirm layer {}; it was deleted, replaced or never picked — re-pick the object", target.layer),
+        )
+        .at_target(target)
+        .suggest("re-pick"));
+    }
+    let range = range.unwrap_or(selection.range);
+    if range.is_empty() || range.start().0 < 0 {
+        return Err(SdkError::new(
+            ErrorCode::InvalidRange,
+            format!("the edit range [{}, {}) is empty or inverted; a range must satisfy 0 <= start < end", range.start().0, range.end().0),
+        )
+        .at_target(target));
+    }
+    Ok(EditPlan { request_id, target: target.clone(), expected_revision: baseline.revision, operations: vec![change.operation(range)] })
+}
+
+// ---------------------------------------------------------------------------
+// Typed file operations: save, reopen, export (D03-02, docs/agent-viewer.zh-CN.md §4.4)
+// ---------------------------------------------------------------------------
+
+/// What [`SdkSession::save`] wrote.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SaveReport {
+    pub path: String,
+    pub bytes: usize,
+    pub revision: Revision,
+}
+
+/// What [`SdkSession::reopen`] loaded.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReopenReport {
+    pub path: String,
+    /// The new project generation: every reference the earlier generation handed out (selections,
+    /// plan refs, receipts) is refused from now on (A07: old/new references isolated).
+    pub epoch: ProjectEpoch,
+    pub revision: Revision,
+}
+
+/// One export request ([`SdkSession::export`]).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExportRequest {
+    /// The output file path (the session's write roots decide whether it may be written).
+    pub path: String,
+    /// The output format name ([`export_formats`]); default `uncompressed`.
+    #[serde(default = "default_export_format")]
+    pub format: String,
+    /// Write the audio track (48 kHz, 16-bit stereo when on).
+    #[serde(default)]
+    pub audio: bool,
+    /// The composition to export; `None`: the session's active composition.
+    #[serde(default)]
+    pub comp: Option<CompId>,
+}
+
+fn default_export_format() -> String {
+    "uncompressed".to_string()
+}
+
+/// What [`SdkSession::export`] wrote.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExportReport {
+    pub path: String,
+    pub frames: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub seconds: f64,
+    pub audio: bool,
+    pub format: String,
+}
+
+/// The output format names [`SdkSession::export`] accepts.
+pub fn export_formats() -> Vec<&'static str> {
+    vec!["uncompressed", "h264", "prores", "hevc", "av1", "webm", "gif", "wav", "aiff", "png", "jpeg", "tiff", "exr", "targa"]
+}
+
+fn parse_output_format(name: &str) -> Option<OutputFormat> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "uncompressed" | "raw" => OutputFormat::Uncompressed,
+        "h264" => OutputFormat::H264,
+        "prores" => OutputFormat::ProRes,
+        "hevc" | "h265" => OutputFormat::Hevc,
+        "av1" => OutputFormat::Av1,
+        "webm" => OutputFormat::WebM,
+        "gif" => OutputFormat::Gif,
+        "wav" => OutputFormat::Wav,
+        "aiff" => OutputFormat::Aiff,
+        "png" => OutputFormat::PngSequence,
+        "jpeg" | "jpg" => OutputFormat::JpegSequence,
+        "tiff" => OutputFormat::TiffSequence,
+        "exr" => OutputFormat::ExrSequence,
+        "targa" | "tga" => OutputFormat::TargaSequence,
+        _ => return None,
+    })
+}
+
+impl<'a> SdkSession<'a> {
+    /// Save the open project (D03-02 `project.save`): typed and confined — the session's write
+    /// roots decide whether the path may be written ([`Session::check_write_path`], S05; a
+    /// refusal is [`ErrorCode::PolicyRefused`] and nothing is written), the text is the project's
+    /// canonical `.ecproj` JSON, and no legacy command is dispatched. Saving bumps no revision:
+    /// the project content did not change, it is marked saved.
+    pub fn save(&mut self, path: Option<&str>) -> Result<SaveReport, SdkError> {
+        let session = &mut *self.session;
+        let path = match path.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(p) => p.to_string(),
+            None => session.path.clone().ok_or_else(|| {
+                SdkError::new(
+                    ErrorCode::InsufficientResources,
+                    "the project has no path yet: name one (the session's confinement decides whether it may be written)",
+                )
+            })?,
+        };
+        let resolved = session.check_write_path(&path).map_err(policy_refused)?;
+        let path_str = resolved.to_string_lossy().into_owned();
+        let compact = session.prefs.project.compact_project_files;
+        let text = session
+            .project
+            .to_file_json_with_view(&session.saved_view(), compact)
+            .map_err(|e| SdkError::new(ErrorCode::Internal, format!("the project does not serialise: {e}")))?;
+        session.services.write_file(&path_str, text.as_bytes()).map_err(|e| SdkError::new(ErrorCode::Internal, format!("cannot write {path_str}: {e}")))?;
+        session.path = Some(path_str.clone());
+        session.mark_saved();
+        Ok(SaveReport { path: path_str, bytes: text.len(), revision: Revision::new(session.revision) })
+    }
+
+    /// Reopen a saved project (D03-02 `project.reopen`): typed and confined — the session's read
+    /// roots decide whether the path may be read — and the replacement advances the project
+    /// generation, so a reference of the earlier generation answers [`ErrorCode::WrongEpoch`].
+    /// No legacy command is dispatched.
+    pub fn reopen(&mut self, path: &str) -> Result<ReopenReport, SdkError> {
+        let session = &mut *self.session;
+        if path.trim().is_empty() {
+            return Err(SdkError::new(ErrorCode::InvalidValue, "`path` must name the project file to reopen"));
+        }
+        let resolved = session.check_read_path(path).map_err(policy_refused)?;
+        let path_str = resolved.to_string_lossy().into_owned();
+        let bytes = session.services.read_file(&path_str).map_err(|e| SdkError::new(ErrorCode::Internal, format!("cannot read {path_str}: {e}")))?;
+        let text = String::from_utf8(bytes).map_err(|_| SdkError::new(ErrorCode::InvalidValue, format!("{path_str} is not a text project file")))?;
+        let project =
+            Project::from_json(&text).map_err(|e| SdkError::new(ErrorCode::InvalidValue, format!("{path_str} is not a project EffectCraft can open: {e}")))?;
+        session.replace_project(project, Some(path_str.clone()));
+        Ok(ReopenReport { path: path_str, epoch: session.project_epoch, revision: Revision::new(session.revision) })
+    }
+
+    /// Export the active composition (or `request.comp`) (D03-02 `project.export`): typed and
+    /// confined — the session's write roots decide where the export may land, the export runs
+    /// through the session's own encoder ([`Session::exporter`], wired by the host when export is
+    /// enabled; without one this reports [`ErrorCode::InsufficientResources`] with the reason,
+    /// never a fake success), and no legacy command is dispatched. The queue item is built in
+    /// memory: the project's own render queue is not touched and no revision moves.
+    pub fn export(&mut self, request: &ExportRequest) -> Result<ExportReport, SdkError> {
+        let session = &mut *self.session;
+        let Some(exporter) = session.exporter.clone() else {
+            return Err(SdkError::new(
+                ErrorCode::InsufficientResources,
+                "no export encoder is attached to this session (the host wires one when export is enabled); nothing was exported",
+            ));
+        };
+        let format = parse_output_format(&request.format).ok_or_else(|| {
+            SdkError::new(ErrorCode::InvalidValue, format!("unknown output format `{}` (available: {})", request.format, export_formats().join(", ")))
+        })?;
+        let comp = match request.comp {
+            Some(c) => ItemId(c.0),
+            None => session.active_comp_id().ok_or_else(|| SdkError::new(ErrorCode::UnknownTarget, "the session has no active composition to export"))?,
+        };
+        if session.project.comp(comp).is_none() {
+            return Err(
+                SdkError::new(ErrorCode::UnknownTarget, format!("no composition {} in this project", comp.0)).at_revision(Revision::new(session.revision))
+            );
+        }
+        let resolved = session.check_write_path(&request.path).map_err(policy_refused)?;
+        let path_str = resolved.to_string_lossy().into_owned();
+        let mut output = OutputModule::for_format(format);
+        output.audio = if request.audio { AudioOutput::On } else { AudioOutput::Off };
+        output.audio_sample_rate = 48_000;
+        output.audio_channels = 2;
+        output.audio_format = AudioFormat::S16;
+        output.output = path_str.clone();
+        let item = RenderQueueItem {
+            id: 1,
+            comp,
+            render: true,
+            status: Default::default(),
+            settings: RenderSettings { time_span: TimeSpan::LengthOfComp, resolution: 1.0, motion_blur: false, ..Default::default() },
+            output,
+            started: None,
+            render_time: None,
+            last_output: None,
+            last_timing: None,
+            extra_outputs: vec![],
+            post_render: Default::default(),
+            log: Default::default(),
+        };
+        let job = ExportJob {
+            project: &session.project,
+            footage: session.footage.as_ref(),
+            expr: session.expr.as_deref(),
+            accel: session.accel.as_deref(),
+            item: &item,
+            path: &path_str,
+            storage: session.storage_quota.as_deref(),
+            label: format!("typed export {}", comp.0),
+            nested_switches: session.prefs.general.switches_affect_nested_comps,
+            caches: None,
+            renderer: None,
+            gpu_frames: None,
+            cache_budget: None,
+        };
+        let result = exporter
+            .export(&job, &mut |_, _| true)
+            .map_err(|e| SdkError::new(ErrorCode::Internal, format!("the export failed: {e}; nothing was published to the project")))?;
+        Ok(ExportReport {
+            path: result.path,
+            frames: result.frames,
+            width: result.width,
+            height: result.height,
+            bytes: result.bytes,
+            seconds: result.seconds,
+            audio: result.audio,
+            format: request.format.clone(),
+        })
     }
 }
 
@@ -608,6 +1004,8 @@ fn publish(session: &mut Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: &[
         .at_revision(Revision::new(before))
         .suggest("re-read"));
     }
+    // The pre-commit snapshot: the commit's pixel-impact spans are measured against it (D03-03).
+    let old_project = session.project.clone();
     // The one native transaction: `Session::edit` runs the plan on its working copy and publishes
     // it as one history step, one revision bump and one `ProjectChanged` — or nothing at all. No
     // command is dispatched and nothing is journaled.
@@ -629,6 +1027,11 @@ fn publish(session: &mut Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: &[
     }
     outcome.map_err(|e| SdkError::new(ErrorCode::Internal, e.to_string()))?;
     let changed = session.revision != before;
+    // The real dirty spans of the published commit (D03-03, docs/native-sdk.zh-CN.md §4.4):
+    // `Project::dirty_spans` of the pre-commit snapshot and the published project. `None` =
+    // unknown (consumers recompute everything); `Some(spans)` = bounded; a genuine no-op is
+    // confirmed zero impact: `Some([])`.
+    let dirty_spans = if changed { plan::commit_dirty_spans(&old_project, &session.project, pt.comp) } else { Some(vec![]) };
     let receipt = EditReceipt {
         request_id: edit_plan.request_id.clone(),
         status: if changed { EditStatus::Applied } else { EditStatus::NoOp },
@@ -639,9 +1042,7 @@ fn publish(session: &mut Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: &[
         } else {
             vec![]
         },
-        // The pixel-impact spans are not bounded by the plan engine yet: `None` tells consumers
-        // to recompute everything, the conservative answer (docs/native-sdk.zh-CN.md §4.4).
-        dirty_spans: None,
+        dirty_spans: dirty_spans.clone(),
         undo: if changed { Some(UndoRef { state: format!("rev-{}", session.revision), label: EDIT_LABEL.to_string() }) } else { None },
         warnings,
         error: None,
@@ -649,14 +1050,17 @@ fn publish(session: &mut Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: &[
     if !edit_plan.request_id.0.is_empty() {
         let mut stored = plan::Receipt::new(&edit_plan.request_id.0, changed, before, session.revision, &report);
         stored.fingerprint = fingerprint.to_string();
+        // The spans travel with the receipt: an idempotent replay answers the same ones.
+        stored.dirty_spans = dirty_spans;
         session.sdk_receipts.insert(edit_plan.request_id.clone(), crate::cmd::sdk::Stored { receipt: stored });
     }
     Ok(receipt)
 }
 
 /// The original receipt of a committed request, as the typed surface answers a replay (§4.1):
-/// the status and revisions it published with; the session's current revision the caller reads
-/// from [`SdkSession::revision`].
+/// the status and revisions it published with, the pixel-impact spans it persisted (so the retry
+/// answers the exact same ones); the session's current revision the caller reads from
+/// [`SdkSession::revision`].
 fn replay_receipt(stored: &plan::Receipt, target: &Target, warnings: Vec<Warning>) -> EditReceipt {
     EditReceipt {
         request_id: RequestId::new(stored.request.clone()),
@@ -668,7 +1072,7 @@ fn replay_receipt(stored: &plan::Receipt, target: &Target, warnings: Vec<Warning
         } else {
             vec![]
         },
-        dirty_spans: None,
+        dirty_spans: stored.dirty_spans.clone(),
         undo: if stored.changed { Some(UndoRef { state: format!("rev-{}", stored.after), label: EDIT_LABEL.to_string() }) } else { None },
         warnings,
         error: None,
@@ -713,8 +1117,18 @@ fn policy_refused(e: EngineError) -> SdkError {
 }
 
 /// The preview's differences, impact domain and control frames, sampled from the working copy
-/// the dry run applied the plan to (`work`); the committed project is only read.
-fn build_preview(session: &Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: &[PlanOp], work: &Project, plan_ref: PlanRef) -> PlanPreview {
+/// the dry run applied the plan to (`work`); the committed project is only read. `extra_frames`
+/// are the on-demand control frames the caller asked for (D03-02), sampled beside the boundary
+/// probes.
+fn build_preview(
+    session: &Session,
+    edit_plan: &EditPlan,
+    pt: &PlanTarget,
+    ops: &[PlanOp],
+    work: &Project,
+    plan_ref: PlanRef,
+    extra_frames: &[CompFrame],
+) -> PlanPreview {
     let baseline = Revision::new(session.revision);
     // A grouped write can change neighbouring interpolation: the impact is not bounded, and
     // `None` tells consumers to recompute everything. Pure interval plans bound it to their
@@ -731,7 +1145,7 @@ fn build_preview(session: &Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: 
                 .collect(),
         )
     };
-    let frames = session.project.comp(pt.comp).map(|c| probe_frames(c, pt, ops)).unwrap_or_default();
+    let frames = session.project.comp(pt.comp).map(|c| probe_frames(c, pt, ops, extra_frames)).unwrap_or_default();
     let control_frames = sample_frames(&session.project, work, pt, &frames);
     let changes = preview_changes(&session.project, work, pt, ops);
     // The preview's warnings are plain strings (the receipt's are typed `Warning`s); the same
@@ -750,8 +1164,9 @@ fn build_preview(session: &Session, edit_plan: &EditPlan, pt: &PlanTarget, ops: 
 }
 
 /// The probe frames one preview samples: the boundary frames around every interval range (S03's
-/// ±1 frame probes) and the comp frames of the first and last written keys.
-fn probe_frames(comp: &Comp, pt: &PlanTarget, ops: &[PlanOp]) -> Vec<i64> {
+/// ±1 frame probes), the comp frames of the first and last written keys, and the on-demand
+/// control frames the caller asked for (D03-02), bounded by [`MAX_CONTROL_FRAMES`].
+fn probe_frames(comp: &Comp, pt: &PlanTarget, ops: &[PlanOp], extra: &[CompFrame]) -> Vec<i64> {
     let frames = plan::frame_count(comp);
     let mut out: Vec<i64> = vec![];
     for op in ops {
@@ -776,6 +1191,8 @@ fn probe_frames(comp: &Comp, pt: &PlanTarget, ops: &[PlanOp]) -> Vec<i64> {
             }
         }
     }
+    // The on-demand control frames: sampled beside the probes, inside the comp only.
+    out.extend(extra.iter().map(|f| f.0).filter(|f| (0..frames).contains(f)));
     out.sort_unstable();
     out.dedup();
     out.truncate(MAX_CONTROL_FRAMES);
@@ -866,5 +1283,141 @@ fn key_interp(i: Interp) -> KeyInterp {
         Interp::Linear => KeyInterp::Linear,
         Interp::Bezier => KeyInterp::Bezier,
         Interp::Hold => KeyInterp::Hold,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use effectcraft_contracts::ids::{CompId, LayerId};
+    use effectcraft_contracts::refs::SelectedObject;
+
+    /// The D00-01-shaped selection the numeric bar and the agent share: comp 7, the confirmed
+    /// halo layer 9 (with a second confirmed layer 10), the `[120, 180)` scope at frame 126.
+    fn selection() -> SelectionRef {
+        SelectionRef {
+            id: "selection-1".into(),
+            session: SessionId::new("s1"),
+            epoch: ProjectEpoch::new(1),
+            revision: Revision::new(42),
+            comp: CompId::new(7),
+            frame: CompFrame::new(126),
+            range: CompFrameRange::new(120, 180).expect("valid"),
+            objects: vec![
+                SelectedObject { layer: LayerId::new(9), basis: "shape fill".into(), ..Default::default() },
+                SelectedObject { layer: LayerId::new(10), basis: "bounding region".into(), ..Default::default() },
+            ],
+        }
+    }
+
+    fn target() -> Target {
+        Target::new(CompId::new(7), LayerId::new(9), PropertyUid::new(81))
+    }
+
+    fn baseline() -> EditBaseline {
+        EditBaseline { session: SessionId::new("s1"), epoch: ProjectEpoch::new(1), revision: Revision::new(42) }
+    }
+
+    /// A04 parity: the same selection, range, baseline and change build the one plan on every
+    /// path (the function is the single source of truth; two calls with the same inputs are the
+    /// same plan, and the plan carries the target, the range and the baseline revision).
+    #[test]
+    fn plan_from_selection_builds_the_one_plan_both_paths_submit() {
+        let change = SelectionChange::Multiply { channels: ChannelMask::XY, factor: 1.2, overwrite: false };
+        let plan =
+            plan_from_selection(&selection(), &target(), Some(CompFrameRange::new(120, 180).expect("r")), &change, RequestId::new("edit-27"), &baseline())
+                .expect("plan");
+        let again =
+            plan_from_selection(&selection(), &target(), Some(CompFrameRange::new(120, 180).expect("r")), &change, RequestId::new("edit-27"), &baseline())
+                .expect("plan");
+        assert_eq!(plan, again, "the same inputs build the same plan");
+        assert_eq!(plan.target, target());
+        assert_eq!(plan.expected_revision, Revision::new(42), "the baseline revision");
+        assert_eq!(plan.request_id, RequestId::new("edit-27"));
+        assert_eq!(
+            plan.operations,
+            vec![Operation::Multiply { range: CompFrameRange::new(120, 180).expect("r"), channels: ChannelMask::XY, factor: 1.2, overwrite: false }]
+        );
+        // No explicit range: the selection's own confirmed scope is used.
+        let own = plan_from_selection(&selection(), &target(), None, &change, RequestId::default(), &baseline()).expect("plan");
+        assert_eq!(own.operations[0], Operation::Multiply { range: selection().range, channels: ChannelMask::XY, factor: 1.2, overwrite: false });
+        // A grouped write carries its keys unchanged.
+        let keys = vec![KeyWrite::linear(Tick(508_032_000_000), Value::Vec3([100.0, 100.0, 100.0]))];
+        let write = plan_from_selection(
+            &selection(),
+            &target(),
+            None,
+            &SelectionChange::WriteKeys { keys: keys.clone(), overwrite: false },
+            RequestId::default(),
+            &baseline(),
+        )
+        .expect("plan");
+        assert_eq!(write.operations, vec![Operation::WriteKeys { keys, overwrite: false }]);
+    }
+
+    /// Every stale, mismatched or unrepresentable input is a typed refusal that publishes nothing:
+    /// another session's or generation's selection or baseline, a target outside the selection, a
+    /// layer the selection does not confirm, a nested instance path and an empty range.
+    #[test]
+    fn plan_from_selection_refuses_stale_mismatched_and_invalid_inputs() {
+        let change = SelectionChange::Multiply { channels: ChannelMask::XY, factor: 1.2, overwrite: false };
+        let range = CompFrameRange::new(120, 180).expect("r");
+        // A baseline from another session or generation.
+        let other = EditBaseline { session: SessionId::new("s2"), epoch: ProjectEpoch::new(1), revision: Revision::new(42) };
+        let err = plan_from_selection(&selection(), &target(), Some(range), &change, RequestId::default(), &other).expect_err("refused");
+        assert_eq!(err.code, ErrorCode::WrongEpoch);
+        assert!(err.nothing_published);
+        // A selection from another generation.
+        let mut stale_gen = selection();
+        stale_gen.epoch = ProjectEpoch::new(2);
+        let err = plan_from_selection(&stale_gen, &target(), Some(range), &change, RequestId::default(), &baseline()).expect_err("refused");
+        assert_eq!(err.code, ErrorCode::WrongEpoch);
+        // A target whose composition is not the selection's.
+        let other_comp = Target::new(CompId::new(8), LayerId::new(9), PropertyUid::new(81));
+        let err = plan_from_selection(&selection(), &other_comp, Some(range), &change, RequestId::default(), &baseline()).expect_err("refused");
+        assert_eq!(err.code, ErrorCode::UnknownTarget);
+        // A layer the selection does not confirm (deleted, replaced or never picked): never
+        // resolved to another layer, a name or a list position.
+        let unconfirmed = Target::new(CompId::new(7), LayerId::new(99), PropertyUid::new(81));
+        let err = plan_from_selection(&selection(), &unconfirmed, Some(range), &change, RequestId::default(), &baseline()).expect_err("refused");
+        assert_eq!(err.code, ErrorCode::StaleSelection);
+        assert!(err.nothing_published);
+        // A nested instance path is refused like the rest of the runtime refuses it.
+        let mut nested = target();
+        nested.instance = effectcraft_contracts::ids::InstancePath(vec![
+            effectcraft_contracts::ids::InstanceStep { comp: CompId::new(7), layer: LayerId::new(9) },
+            effectcraft_contracts::ids::InstanceStep { comp: CompId::new(3), layer: LayerId::new(1) },
+        ]);
+        let err = plan_from_selection(&selection(), &nested, Some(range), &change, RequestId::default(), &baseline()).expect_err("refused");
+        assert_eq!(err.code, ErrorCode::UnsupportedMapping);
+        // An empty range (the type's default: start == end) is refused, never a whole-clip edit.
+        let err =
+            plan_from_selection(&selection(), &target(), Some(CompFrameRange::default()), &change, RequestId::default(), &baseline()).expect_err("refused");
+        assert_eq!(err.code, ErrorCode::InvalidRange);
+    }
+
+    /// The export format names parse and refuse truthfully.
+    #[test]
+    fn the_export_format_names_parse_and_refuse() {
+        assert_eq!(parse_output_format("Uncompressed"), Some(OutputFormat::Uncompressed));
+        assert_eq!(parse_output_format(" h264 "), Some(OutputFormat::H264));
+        assert_eq!(parse_output_format("jpeg"), Some(OutputFormat::JpegSequence));
+        assert_eq!(parse_output_format("nope"), None);
+        assert!(!export_formats().is_empty());
+    }
+
+    /// The live baseline names the session's identity, generation and revision; a replaced
+    /// generation or another session answers [`ErrorCode::WrongEpoch`].
+    #[test]
+    fn edit_baseline_binds_the_live_session_and_generation() {
+        let mut s = Session::default();
+        let live = EditBaseline::of(&s);
+        assert_eq!(live.session, s.session_id);
+        assert_eq!(live.epoch, s.project_epoch);
+        assert_eq!(live.revision, Revision::new(s.revision));
+        assert!(live.check(&s).is_ok());
+        s.replace_project(Project::default(), None);
+        let err = live.check(&s).expect_err("the replacement advanced the generation");
+        assert_eq!(err.code, ErrorCode::WrongEpoch);
     }
 }

@@ -42,6 +42,7 @@ use effectcraft_contracts::refs::{FrameRef, PlanRef};
 use effectcraft_contracts::time::CompFrame;
 use effectcraft_engine::Session;
 use effectcraft_engine::project::{ItemId, Project};
+use effectcraft_engine::sdk::ExportRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -87,6 +88,79 @@ pub struct RenderedFrame {
     pub frame: FrameRef,
     /// `width × height × 4` bytes of RGBA8 (`frame.stride` is the row width), base64.
     pub pixels_base64: String,
+}
+
+/// One frame region's bytes (D03-03): the caller opts into a cropped ROI instead of the full
+/// picture — the default edit/preview replies never ship full RGBA frames.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameRegion {
+    /// The frame's identity.
+    pub frame: FrameRef,
+    /// The cropped ROI's RGBA8 bytes (`width × height × 4`, `stride` the row width), base64.
+    pub pixels_base64: String,
+    /// The cropped picture's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The cropped picture's row stride in bytes.
+    pub stride: u64,
+    /// The ROI `[x, y, w, h]` in delivered-picture coordinates; `None`: the whole frame.
+    pub region: Option<[u32; 4]>,
+    /// How long the fetch took, in microseconds.
+    pub latency_us: u64,
+    /// Bytes the answer carries (the JSON report included).
+    pub transferred_bytes: u64,
+}
+
+/// The compact diff report between two frames of one comp (D03-03): never the full pictures.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameDiffReport {
+    /// Pixels whose any channel differs.
+    pub changed_pixels: u64,
+    /// The largest single-channel delta.
+    pub max_channel_delta: u8,
+    /// The bounding box `[x, y, w, h]` of the changed pixels; `None`: the pictures are identical.
+    pub dirty_bbox: Option<[u32; 4]>,
+    /// The two frames compared.
+    pub affected_frames: [i64; 2],
+    /// The compared picture's size and row stride.
+    pub width: u32,
+    pub height: u32,
+    pub stride: u64,
+    /// How long the diff took, in microseconds.
+    pub latency_us: u64,
+    /// Bytes the answer carries.
+    pub transferred_bytes: u64,
+    /// The diff image (changed pixels opaque magenta, unchanged transparent), base64; `None`
+    /// unless asked for.
+    pub diff_image_base64: Option<String>,
+    /// The two frames' identities.
+    pub frame_a: FrameRef,
+    pub frame_b: FrameRef,
+}
+
+/// The engine layer cache's report (D03-03): the SDK server's frame reuse is the session's
+/// content-keyed [`effectcraft_engine::render::LayerCache`] — unchanged layers are never
+/// re-rendered and a cached layer is never stale; `cache_purge` clears it and verifies the
+/// release. (The viewer adds the revision/dirty-span frame cache on top of this one.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerCacheStats {
+    pub entries: usize,
+    pub bytes: usize,
+    pub hits: u64,
+    pub misses: u64,
+}
+
+/// What [`cache_purge`](the `cache_purge` wire method) released, verified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachePurgeReport {
+    /// Whether the cache was cleared.
+    pub cleared: bool,
+    /// The stats before the clear.
+    pub before: LayerCacheStats,
+    /// The stats after the clear.
+    pub after: LayerCacheStats,
+    /// Whether the release is verified: no entry and no byte remains.
+    pub released: bool,
 }
 
 /// What a server has served so far (read with [`SdkWireServer::stats`]).
@@ -263,7 +337,8 @@ fn serve_connection(mut stream: TcpStream, state: Arc<State>, token: String) -> 
         }
         // Cancellation and the budgets are checked before the session is touched: a refused
         // request publishes nothing.
-        let reads_only = matches!(method.as_str(), "capabilities" | "snapshot_properties" | "render_frame");
+        let reads_only =
+            matches!(method.as_str(), "capabilities" | "snapshot_properties" | "render_frame" | "fetch_frame_region" | "fetch_frame_diff" | "cache_stats");
         let (ok, err, epoch, revision) = match pre_dispatch(&state, &method, &params, started, &mut cancel_next) {
             Some((error, epoch, revision)) => (None, Some(error), epoch, revision),
             None => dispatch_call(&state, &method, &params, started),
@@ -407,6 +482,38 @@ fn dispatch(session: &mut Session, state: &State, method: &str, params: &Value, 
             to_value(&receipt)
         }
         "render_frame" => render_frame(session, state, params, state.budgets.max_duration_ms, started),
+        "save_project" => {
+            let path = params.get("path").and_then(Value::as_str).map(str::to_string);
+            let report = session.sdk().save(path.as_deref())?;
+            to_value(&report)
+        }
+        "reopen_project" => {
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`params` must carry a `path` (the project file to reopen)"))?;
+            let report = session.sdk().reopen(path)?;
+            to_value(&report)
+        }
+        "export_project" => {
+            let request: ExportRequest = serde_json::from_value(
+                params.get("request").cloned().ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`params` must carry a `request` (an `ExportRequest`)"))?,
+            )
+            .map_err(|e| SdkError::new(ErrorCode::InvalidValue, format!("`request` is not a valid ExportRequest: {e}")))?;
+            let report = session.sdk().export(&request)?;
+            to_value(&report)
+        }
+        "fetch_frame_region" => fetch_frame_region(session, state, params, state.budgets.max_duration_ms, started),
+        "fetch_frame_diff" => fetch_frame_diff(session, state, params, started),
+        "cache_stats" => to_value(&layer_cache_stats(session)),
+        "cache_purge" => {
+            let before = layer_cache_stats(session);
+            session.layer_cache.clear();
+            let after = layer_cache_stats(session);
+            // The release is verified: no entry and no byte remains.
+            let released = after.entries == 0 && after.bytes == 0;
+            to_value(&CachePurgeReport { cleared: true, before, after, released })
+        }
         "undo" => {
             let revision = session.sdk().undo()?;
             Ok(json!({"revision": revision}))
@@ -428,10 +535,213 @@ fn dispatch(session: &mut Session, state: &State, method: &str, params: &Value, 
         other => Err(SdkError::new(
             ErrorCode::InvalidValue,
             format!(
-                "unknown wire method `{other}` (capabilities | snapshot_properties | preview | commit_preview | apply_plan | render_frame | undo | redo | cancel | reset)"
+                "unknown wire method `{other}` (capabilities | snapshot_properties | preview | commit_preview | apply_plan | render_frame | fetch_frame_region | fetch_frame_diff | cache_stats | cache_purge | save_project | reopen_project | export_project | undo | redo | cancel | reset)"
             ),
         )),
     }
+}
+
+/// The engine layer cache's report (D03-03): the SDK server's frame reuse.
+fn layer_cache_stats(session: &Session) -> LayerCacheStats {
+    let s = session.layer_cache.stats();
+    LayerCacheStats { entries: s.entries, bytes: s.bytes, hits: s.hits, misses: s.misses }
+}
+
+/// Render one comp frame and bind it to a fresh [`FrameRef`] — the shared render path of
+/// `render_frame` and `fetch_frame_region`.
+fn render_with_ref(session: &mut Session, state: &State, comp: u64, frame: i64, max_side: u32, transparent: bool) -> Result<(FrameRef, Vec<u8>), SdkError> {
+    let comp_id = ItemId(comp);
+    let comp_item = session.project.comp(comp_id).ok_or_else(|| {
+        SdkError::new(ErrorCode::UnknownTarget, format!("no composition {comp} in this project")).at_revision(Revision::new(session.revision))
+    })?;
+    let tick = comp_item.frame_rate.tick_of(frame);
+    let (w, h, rgba) =
+        session.render_rgba8_alpha(comp_id, tick, max_side, transparent).map_err(|e| SdkError::new(ErrorCode::Internal, format!("the render failed: {e}")))?;
+    let frame_ref = FrameRef {
+        id: format!("frame-{}", state.next_frame.fetch_add(1, Ordering::SeqCst)),
+        session: session.session_id.clone(),
+        epoch: session.project_epoch,
+        revision: Revision::new(session.revision),
+        comp: CompId::new(comp_id.0),
+        requested_frame: CompFrame::new(frame),
+        frame: CompFrame::new(frame),
+        tick: tick.0,
+        fps_num: comp_item.frame_rate.num,
+        fps_den: comp_item.frame_rate.den,
+        width: w,
+        height: h,
+        display_width: w,
+        display_height: h,
+        proxy_scale: 1.0,
+        pixel_format: "rgba8-srgb".to_string(),
+        stride: u64::from(w) * 4,
+        color_space: "srgb".to_string(),
+        alpha: "straight".to_string(),
+        render_fingerprint: format!("cpu-rgba8/comp-{}/frame-{frame}/max-side-{max_side}", comp_id.0),
+    };
+    Ok((frame_ref, rgba))
+}
+
+/// The ROI `[x, y, w, h]` param of a region/diff request, in delivered-picture coordinates.
+fn region_of(params: &Value) -> Result<Option<[u32; 4]>, SdkError> {
+    match params.get("region") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let a = v
+                .as_array()
+                .filter(|a| a.len() == 4)
+                .ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`region` must be [x, y, w, h] in delivered pixels"))?;
+            let mut out = [0u32; 4];
+            for (slot, x) in out.iter_mut().zip(a) {
+                *slot = x
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`region` entries must be non-negative pixel counts"))?;
+            }
+            if out[2] == 0 || out[3] == 0 {
+                return Err(SdkError::new(ErrorCode::InvalidValue, "`region` must have a non-zero width and height"));
+            }
+            Ok(Some(out))
+        }
+    }
+}
+
+/// Crop delivered-picture pixels to an ROI (clamped into the picture; packed RGBA8).
+fn crop_rgba(rgba: &[u8], width: u32, height: u32, region: Option<[u32; 4]>) -> (Vec<u8>, u32, u32, u64) {
+    let Some([rx, ry, rw, rh]) = region else {
+        return (rgba.to_vec(), width, height, u64::from(width) * 4);
+    };
+    let x = rx.min(width);
+    let y = ry.min(height);
+    let w = rw.min(width - x);
+    let h = rh.min(height - y);
+    let stride = u64::from(w) * 4;
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    for row in 0..h {
+        let src = (y + row) as usize * width as usize * 4 + x as usize * 4;
+        let dst = row as usize * stride as usize;
+        let len = w as usize * 4;
+        out[dst..dst + len].copy_from_slice(&rgba[src..src + len]);
+    }
+    (out, w, h, stride)
+}
+
+/// The pixel diff of two same-sized pictures over an ROI: the changed-pixel count, the largest
+/// single-channel delta, the dirty bounding box and the diff image (changed pixels opaque
+/// magenta, unchanged transparent).
+fn diff_rgba(a: &[u8], b: &[u8], width: u32, height: u32, region: Option<[u32; 4]>) -> (u64, u8, Option<[u32; 4]>, Vec<u8>, u32, u32) {
+    let (x0, y0, w, h) = match region {
+        None => (0u32, 0u32, width, height),
+        Some([rx, ry, rw, rh]) => {
+            let x = rx.min(width);
+            let y = ry.min(height);
+            (x, y, rw.min(width - x), rh.min(height - y))
+        }
+    };
+    let mut changed_pixels = 0u64;
+    let mut max_delta = 0u8;
+    let mut bbox: Option<[u32; 4]> = None;
+    let mut image = vec![0u8; w as usize * h as usize * 4];
+    for row in 0..h {
+        for col in 0..w {
+            let px = x0 + col;
+            let py = y0 + row;
+            let at = py as usize * width as usize + px as usize * 4;
+            let mut delta = 0u8;
+            for c in 0..4 {
+                delta = delta.max(a[at + c].abs_diff(b[at + c]));
+            }
+            let img_at = (row as usize * w as usize + col as usize) * 4;
+            if delta != 0 {
+                changed_pixels += 1;
+                max_delta = max_delta.max(delta);
+                image[img_at..img_at + 4].copy_from_slice(&[255, 0, 255, 255]);
+                bbox = Some(match bbox {
+                    None => [px, py, 1, 1],
+                    Some([bx, by, bw, bh]) => {
+                        let x1 = bx.min(px);
+                        let y1 = by.min(py);
+                        let x2 = (bx + bw - 1).max(px);
+                        let y2 = (by + bh - 1).max(py);
+                        [x1, y1, x2 - x1 + 1, y2 - y1 + 1]
+                    }
+                });
+            }
+        }
+    }
+    (changed_pixels, max_delta, bbox, image, w, h)
+}
+
+/// `fetch_frame_region` (D03-03): one frame's cropped ROI bytes — the caller opts into the region
+/// instead of the full picture; the report carries the latency and the transferred bytes.
+fn fetch_frame_region(session: &mut Session, state: &State, params: &Value, max_duration_ms: Option<u64>, started: Instant) -> Result<Value, SdkError> {
+    let comp = params.get("comp").and_then(Value::as_u64).ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`comp` must be a composition id"))?;
+    let frame = params.get("frame").and_then(Value::as_i64).ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`frame` must be a comp frame number"))?;
+    if frame < 0 {
+        return Err(SdkError::new(ErrorCode::InvalidRange, format!("comp frame {frame} is negative")));
+    }
+    let max_side = params.get("max_side").and_then(Value::as_u64).map_or(0, |m| u32::try_from(m).unwrap_or(u32::MAX));
+    let transparent = params.get("transparent").and_then(Value::as_bool).unwrap_or(true);
+    let region = region_of(params)?;
+    if let Some(ms) = max_duration_ms
+        && started.elapsed() > Duration::from_millis(ms)
+    {
+        return Err(SdkError::new(ErrorCode::BudgetExceeded, format!("the render is past its {ms} ms budget before it started")));
+    }
+    let (frame_ref, rgba) = render_with_ref(session, state, comp, frame, max_side, transparent)?;
+    let (pixels, w, h, stride) = crop_rgba(&rgba, frame_ref.display_width, frame_ref.display_height, region);
+    let mut report = FrameRegion {
+        frame: frame_ref,
+        pixels_base64: base64_encode(&pixels),
+        width: w,
+        height: h,
+        stride,
+        region,
+        latency_us: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+        // The serialized answer's length, measured once the pixels are in it.
+        transferred_bytes: 0,
+    };
+    let bytes = serde_json::to_vec(&report).map_err(|e| SdkError::new(ErrorCode::Internal, format!("the report does not serialize: {e}")))?;
+    report.transferred_bytes = bytes.len() as u64;
+    to_value(&report)
+}
+
+/// `fetch_frame_diff` (D03-03): the compact diff report between two frames of one comp — never
+/// the full pictures; `diff_image` adds the diff image (changed pixels opaque magenta).
+fn fetch_frame_diff(session: &mut Session, state: &State, params: &Value, started: Instant) -> Result<Value, SdkError> {
+    let comp = params.get("comp").and_then(Value::as_u64).ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`comp` must be a composition id"))?;
+    let frame_a =
+        params.get("frame_a").and_then(Value::as_i64).ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`frame_a` must be a comp frame number"))?;
+    let frame_b =
+        params.get("frame_b").and_then(Value::as_i64).ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "`frame_b` must be a comp frame number"))?;
+    if frame_a < 0 || frame_b < 0 {
+        return Err(SdkError::new(ErrorCode::InvalidRange, "comp frames must not be negative"));
+    }
+    let region = region_of(params)?;
+    let diff_image = params.get("diff_image").and_then(Value::as_bool).unwrap_or(false);
+    let (ref_a, rgba_a) = render_with_ref(session, state, comp, frame_a, 0, true)?;
+    let (ref_b, rgba_b) = render_with_ref(session, state, comp, frame_b, 0, true)?;
+    if (ref_a.width, ref_a.height) != (ref_b.width, ref_b.height) {
+        return Err(SdkError::new(ErrorCode::InvalidValue, "the two frames differ in size; the diff needs one picture size"));
+    }
+    let (changed, max_delta, bbox, image, w, h) = diff_rgba(&rgba_a, &rgba_b, ref_a.width, ref_a.height, region);
+    let mut report = FrameDiffReport {
+        changed_pixels: changed,
+        max_channel_delta: max_delta,
+        dirty_bbox: bbox,
+        affected_frames: [frame_a, frame_b],
+        width: w,
+        height: h,
+        stride: u64::from(w) * 4,
+        latency_us: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+        transferred_bytes: 0,
+        diff_image_base64: diff_image.then(|| base64_encode(&image)),
+        frame_a: ref_a,
+        frame_b: ref_b,
+    };
+    let bytes = serde_json::to_vec(&report).map_err(|e| SdkError::new(ErrorCode::Internal, format!("the report does not serialize: {e}")))?;
+    report.transferred_bytes = bytes.len() as u64;
+    to_value(&report)
 }
 
 /// One batch read in one call: every target at every frame, sampled in the engine's evaluation
@@ -489,35 +799,7 @@ fn render_frame(session: &mut Session, state: &State, params: &Value, max_durati
     {
         return Err(SdkError::new(ErrorCode::BudgetExceeded, format!("the render is past its {ms} ms budget before it started")));
     }
-    let comp_id = ItemId(comp);
-    let comp_item = session.project.comp(comp_id).ok_or_else(|| {
-        SdkError::new(ErrorCode::UnknownTarget, format!("no composition {comp} in this project")).at_revision(Revision::new(session.revision))
-    })?;
-    let tick = comp_item.frame_rate.tick_of(frame);
-    let (w, h, rgba) =
-        session.render_rgba8_alpha(comp_id, tick, max_side, true).map_err(|e| SdkError::new(ErrorCode::Internal, format!("the render failed: {e}")))?;
-    let frame_ref = FrameRef {
-        id: format!("frame-{}", state.next_frame.fetch_add(1, Ordering::SeqCst)),
-        session: session.session_id.clone(),
-        epoch: session.project_epoch,
-        revision: Revision::new(session.revision),
-        comp: CompId::new(comp_id.0),
-        requested_frame: CompFrame::new(frame),
-        frame: CompFrame::new(frame),
-        tick: tick.0,
-        fps_num: comp_item.frame_rate.num,
-        fps_den: comp_item.frame_rate.den,
-        width: w,
-        height: h,
-        display_width: w,
-        display_height: h,
-        proxy_scale: 1.0,
-        pixel_format: "rgba8-srgb".to_string(),
-        stride: u64::from(w) * 4,
-        color_space: "srgb".to_string(),
-        alpha: "straight".to_string(),
-        render_fingerprint: format!("cpu-rgba8/comp-{}/frame-{frame}/max-side-{max_side}", comp_id.0),
-    };
+    let (frame_ref, rgba) = render_with_ref(session, state, comp, frame, max_side, true)?;
     Ok(json!({"frame": frame_ref, "pixels_base64": base64_encode(&rgba)}))
 }
 

@@ -503,6 +503,14 @@ impl Comp {
         (Tick::from_seconds_f64(p.max(p + a).max(0.0) * fd), Tick::from_seconds_f64(-p.min(p + a).min(0.0) * fd))
     }
 
+    /// Whether two comps are equal but for their layer stacks: every setting, marker and switch
+    /// outside the layers, the viewer-only fields (work area, Hide Shy Layers, Resolution)
+    /// included. The engine's commit path uses it (D03-03) to tell whether an edit reached
+    /// anything but the target comp's layers.
+    pub fn same_outside_layers(&self, o: &Comp) -> bool {
+        self.same_settings(o, true) && self.work_area == o.work_area && self.hide_shy == o.hide_shy && self.resolution == o.resolution
+    }
+
     /// Some layer is soloed: only the soloed layers draw.
     pub fn any_solo(&self) -> bool {
         self.layers.iter().any(|l| l.switches.solo && l.source.is_av())

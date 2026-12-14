@@ -16,7 +16,7 @@
 use effectcraft_contracts::error::ErrorCode;
 use effectcraft_contracts::ops::{ChannelMask, KeyInterp};
 use effectcraft_keyframe::{Interp, Keyframe, set_key};
-use effectcraft_project::{Comp, IntervalModifier, ItemId, LayerId, Project, Property, Uid};
+use effectcraft_project::{Comp, IntervalModifier, ItemId, ItemKind, LayerId, Project, Property, Uid};
 use effectcraft_time::{FrameRate, Tick};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
@@ -167,6 +167,13 @@ pub struct Receipt {
     /// Stable digest of the plan's intent, kept with the receipt: the same request number with
     /// the same plan returns it, a different plan is refused (§4.1).
     pub fingerprint: String,
+    /// The comp-time pixel-impact spans this commit published (D03-03, docs/native-sdk.zh-CN.md
+    /// §4.4): `None` = unknown (consumers recompute everything); `Some(spans)` = bounded, an
+    /// empty list confirmed zero pixel impact. Persisted so an idempotent replay of the same
+    /// request answers the exact same spans; a receipt committed before this field existed reads
+    /// as `None` (unknown — the conservative answer).
+    #[serde(default)]
+    pub dirty_spans: Option<Vec<(Tick, Tick)>>,
 }
 
 impl Receipt {
@@ -184,6 +191,7 @@ impl Receipt {
             current: Some(after),
             applied: changed,
             fingerprint: String::new(),
+            dirty_spans: None,
         }
     }
 }
@@ -206,8 +214,59 @@ impl Receipt {
             "modifiersAdded": self.modifiers_added,
             "current": self.current,
             "applied": self.applied,
+            "dirtySpans": self.dirty_spans,
         })
     }
+}
+
+/// The pixel-impact spans one published commit reached (D03-03, docs/native-sdk.zh-CN.md §4.4):
+/// [`Project::dirty_spans`] of the pre-commit snapshot (`old`) and the published project (`new`)
+/// for the target comp, with `heard` the union of both states (the audio and expression
+/// reachability before and after the edit) and `outside` whether the edit reached anything but
+/// the target comp's layers. `None` = unknown (consumers recompute everything); `Some(spans)` =
+/// bounded — an empty list only when the impact is confirmed zero (a commit that changed nothing,
+/// or an edit `Project::dirty_spans` proves reaches no pixels).
+pub fn commit_dirty_spans(old: &Project, new: &Project, comp: ItemId) -> Option<Vec<(Tick, Tick)>> {
+    let heard = old.heard_layers().union(&new.heard_layers());
+    let outside = changed_outside_comp(old, new, comp);
+    new.dirty_spans(old, comp, &heard, outside)
+}
+
+/// Whether the edit reached anything other than the target comp's layers: another item, the
+/// project settings, or the target comp's own identity and settings outside its layers. With
+/// expressions anywhere (which can read any item at any time), such a change reaches the layers
+/// that have one, so [`Project::dirty_spans`] widens the impact (`outside`).
+fn changed_outside_comp(old: &Project, new: &Project, comp: ItemId) -> bool {
+    if old.settings != new.settings || old.items.len() != new.items.len() {
+        return true;
+    }
+    for (id, item) in &old.items {
+        let Some(other) = new.items.get(id) else { return true };
+        if *id == comp {
+            // Inside the target comp only its layers may differ (the plan edits one layer's
+            // property); the item's identity and the comp's settings outside its layers count as
+            // outside.
+            if item.name != other.name || item.label != other.label || item.comment != other.comment || item.parent != other.parent || item.proxy != other.proxy
+            {
+                return true;
+            }
+            match (&item.kind, &other.kind) {
+                (ItemKind::Comp(a), ItemKind::Comp(b)) => {
+                    if !a.same_outside_layers(b) {
+                        return true;
+                    }
+                }
+                _ => {
+                    if item.kind != other.kind {
+                        return true;
+                    }
+                }
+            }
+        } else if item != other {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `target`'s property still carries every effect `ops` wrote: the receipt's `applied`

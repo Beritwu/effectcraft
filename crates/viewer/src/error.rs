@@ -1,7 +1,9 @@
 //! Typed failures of the viewer: coordinate-mapping refusals and the loopback server's errors.
 //!
-//! Every refusal names what happened and what the caller may do next; nothing here publishes a
-//! change (the viewer reads and selects, it never edits the project — AGENTS.md Rule 15).
+//! Every refusal names what happened and what the caller may do next. The browse, pick and
+//! selection routes never publish a change (AGENTS.md Rule 15); the D03-02 edit routes publish
+//! exactly one native transaction per accepted plan, and every refusal of one answers the
+//! contract's typed [`SdkError`] with `nothing_published: true` (D03-02).
 
 use serde::{Deserialize, Serialize};
 
@@ -55,7 +57,7 @@ impl std::error::Error for MapError {}
 
 /// The loopback server's typed refusals (D02-01). Each names the route and the reason; a refused
 /// request never reaches the session, so no project state changes (A08).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE", tag = "kind", content = "detail")]
 pub enum ServerError {
     /// The request's `Origin` is not on the allowlist (or missing where one is required).
@@ -65,7 +67,8 @@ pub enum ServerError {
     /// The request names a session, epoch or revision that does not match the live one.
     WrongSession,
     /// The route is not part of the viewer's narrow surface (no script, command or filesystem
-    /// route exists; the viewer refuses anything outside `viewer.*`, `selection.*`).
+    /// route exists; the viewer refuses anything outside `viewer.*`, `selection.*`, `edit.*`
+    /// and `project.*`).
     UnknownRoute,
     /// The request body is not the JSON the route expects.
     MalformedRequest,
@@ -73,6 +76,11 @@ pub enum ServerError {
     InvalidRequest,
     /// A coordinate mapping or pick refusal from the portable modules, reported verbatim.
     Map(MapError),
+    /// A typed SDK refusal from an edit route (D03-02): the contract's error with its code,
+    /// `nothing_published` (true for every refusal by construction) and the next step. The
+    /// stale, conflict and epoch codes answer 409, a confinement refusal 403, the validation
+    /// codes 422 and an unavailable capability 503.
+    Sdk(effectcraft_contracts::error::SdkError),
     /// The session refused the underlying operation.
     Engine(String),
 }
@@ -87,6 +95,20 @@ impl ServerError {
             ServerError::MalformedRequest | ServerError::InvalidRequest => 400,
             ServerError::Map(MapError::WrongEpoch) | ServerError::Map(MapError::StalePlan) => 409,
             ServerError::Map(_) => 422,
+            ServerError::Sdk(e) => match e.code {
+                ErrorCode::StalePlan
+                | ErrorCode::WrongEpoch
+                | ErrorCode::VersionConflict
+                | ErrorCode::RequestConflict
+                | ErrorCode::StaleSelection
+                | ErrorCode::Cancelled
+                | ErrorCode::RenderInProgress => 409,
+                ErrorCode::PolicyRefused => 403,
+                ErrorCode::InsufficientResources => 503,
+                ErrorCode::Internal => 500,
+                ErrorCode::BudgetExceeded => 400,
+                _ => 422,
+            },
             ServerError::Engine(_) => 500,
         }
     }
@@ -102,6 +124,7 @@ impl std::fmt::Display for ServerError {
             ServerError::MalformedRequest => f.write_str("the request body is malformed"),
             ServerError::InvalidRequest => f.write_str("the request arguments are not usable"),
             ServerError::Map(m) => write!(f, "{m}"),
+            ServerError::Sdk(e) => write!(f, "{e}"),
             ServerError::Engine(e) => write!(f, "the session refused: {e}"),
         }
     }
@@ -115,6 +138,12 @@ impl From<MapError> for ServerError {
     }
 }
 
+impl From<effectcraft_contracts::error::SdkError> for ServerError {
+    fn from(e: effectcraft_contracts::error::SdkError) -> Self {
+        ServerError::Sdk(e)
+    }
+}
+
 /// The viewer crate's result alias.
 pub type Result<T> = std::result::Result<T, ViewerError>;
 
@@ -124,7 +153,8 @@ pub type Result<T> = std::result::Result<T, ViewerError>;
 pub struct ViewerError {
     pub code: ErrorCode,
     pub message: String,
-    /// Whether nothing was published (always true: the viewer reads and selects, never edits).
+    /// Whether nothing was published (true for every refusal: the read and selection routes
+    /// change no project state, and an edit refusal publishes nothing by construction).
     pub nothing_published: bool,
 }
 
@@ -156,6 +186,7 @@ impl From<ServerError> for ViewerError {
             ServerError::UnknownRoute => ErrorCode::UnsupportedValue,
             ServerError::MalformedRequest | ServerError::InvalidRequest => ErrorCode::InvalidValue,
             ServerError::Map(m) => m.code(),
+            ServerError::Sdk(sdk) => sdk.code,
             ServerError::Engine(_) => ErrorCode::Internal,
         };
         ViewerError::new(code, e.to_string())

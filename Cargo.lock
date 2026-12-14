@@ -3026,6 +3026,7 @@ dependencies = [
  "effectcraft-contracts",
  "effectcraft-engine",
  "effectcraft-host",
+ "effectcraft-media",
  "effectcraft-time",
  "memory-stats",
  "serde",
@@ -3148,6 +3149,7 @@ dependencies = [
  "effectcraft-geom",
  "effectcraft-host",
  "effectcraft-keyframe",
+ "effectcraft-media",
  "effectcraft-project",
  "effectcraft-raster",
  "effectcraft-render",
@@ -3161,6 +3163,7 @@ name = "effectcraft-viewer-web"
 version = "0.26.0"
 dependencies = [
  "effectcraft-contracts",
+ "effectcraft-keyframe",
  "effectcraft-viewer",
  "serde",
  "serde_json",

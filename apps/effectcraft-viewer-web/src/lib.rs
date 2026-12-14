@@ -18,4 +18,7 @@ pub mod viewmodel;
 #[cfg(target_arch = "wasm32")]
 pub mod glue;
 
-pub use viewmodel::{CandidateList, CandidateRow, FrameInfo, ObjectRow, PlaybackBar, PropertyRow, SelectionInfo, TimeRange, fit_rect};
+pub use viewmodel::{
+    CandidateList, CandidateRow, FrameInfo, NumericBar, ObjectRow, PlaybackBar, PreviewRow, PropertyRow, SelectionInfo, StatusBoard, StatusLine, StatusSlot,
+    StatusState, TimeRange, fit_rect, preview_rows, status_lines, value_text,
+};

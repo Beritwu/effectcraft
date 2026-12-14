@@ -3,4 +3,5 @@
 
 mod code_mode;
 mod harness;
+mod interactive_acceptance;
 mod s07;

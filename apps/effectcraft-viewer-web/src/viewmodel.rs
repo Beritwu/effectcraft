@@ -2,9 +2,17 @@
 //! DOM paints, the `[start, end)` time-range selection, and the letterbox fit. Portable — no DOM,
 //! no I/O — so it is unit-tested natively and reused by the `wasm32` page ([`crate::glue`]).
 
+use effectcraft_contracts::error::{ErrorCode, SdkError};
+use effectcraft_contracts::ids::{CompId, InstancePath, LayerId, PropertyUid, RequestId};
+use effectcraft_contracts::ops::{ChannelMask, EditPlan, Target};
 use effectcraft_contracts::refs::{FrameRef, SelectionRef};
+use effectcraft_contracts::time::CompFrameRange;
+use effectcraft_keyframe::Value;
+use effectcraft_viewer::edit::{EditBaseline, NumericPreview, SelectionChange, plan_from_selection};
 use effectcraft_viewer::pick::{Basis, Candidate, PickResult, WritableProp};
 use effectcraft_viewer::playback::PlaybackState;
+
+pub use effectcraft_viewer::edit::{StatusBoard, StatusSlot, StatusState};
 
 /// A `[start, end)` time range the user drags on the playback bar (left-closed, right-open, as the
 /// contract requires). An empty or inverted range is refused, never treated as a whole clip.
@@ -285,6 +293,172 @@ pub fn fit_rect(img_w: u32, img_h: u32, canvas_w: f64, canvas_h: f64) -> Option<
     Some([(canvas_w - w) / 2.0, (canvas_h - h) / 2.0, w, h])
 }
 
+// ---------------------------------------------------------------------------
+// D03-02: the numeric bar, the shared preview rows and the four status slots
+// ---------------------------------------------------------------------------
+
+/// One status slot as a display line: the slot's name, its state, its message and the revision
+/// it refers to (D03-02: "分别显示修改、刷新、保存和导出结果" — the edit, refresh, save and
+/// export results each show in their own line; one failing never overwrites another's).
+pub struct StatusLine {
+    pub slot: &'static str,
+    pub state: String,
+    pub message: String,
+    pub revision: Option<String>,
+}
+
+/// The status board's four independent slots as display lines.
+pub fn status_lines(board: &StatusBoard) -> Vec<StatusLine> {
+    let line = |slot: &'static str, s: &StatusSlot| StatusLine {
+        slot,
+        state: format!("{:?}", s.state).to_lowercase(),
+        message: s.message.clone(),
+        revision: s.revision.map(|r| r.to_string()),
+    };
+    vec![line("edit", &board.edit_status), line("refresh", &board.refresh_status), line("save", &board.save_status), line("export", &board.export_status)]
+}
+
+/// The numeric bar's collected edit (D03-02): the confirmed selection, the leaf property, the
+/// `[start, end)` range and the "× factor" change. The bar and the agent build the one
+/// [`EditPlan`] from it through the shared builder — the same function over the same inputs
+/// (A04 parity); the ids are decimal strings, the web boundary's exact-integer encoding.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NumericBar {
+    /// The shared selection's id (`selection.share`'s answer).
+    pub selection_id: Option<String>,
+    /// The target's composition, layer and leaf property (decimal strings).
+    pub comp: Option<String>,
+    pub layer: Option<String>,
+    pub property: Option<String>,
+    /// The `[start, end)` range override; `None`: the selection's own confirmed scope.
+    pub range: Option<TimeRange>,
+    /// The multiply factor ("× 1.2") and its channel mask (bit 0 = x, 1 = y, 2 = z, 3 = w).
+    pub factor: Option<f64>,
+    pub channels: u8,
+    /// Replace a different modifier on the same range and channels instead of refusing.
+    pub overwrite: bool,
+    /// The caller-chosen request id: the dedup key of the submission.
+    pub request_id: Option<String>,
+}
+
+impl NumericBar {
+    /// A bar multiplying the XY channels by `factor`.
+    pub fn multiply(factor: f64) -> Self {
+        Self { factor: Some(factor), channels: 0b0011, ..Default::default() }
+    }
+
+    /// Whether the bar names a finite factor and a complete target.
+    pub fn is_complete(&self) -> bool {
+        self.target().is_some() && self.change().is_some()
+    }
+
+    /// The contract target this bar names, or `None` while incomplete.
+    pub fn target(&self) -> Option<Target> {
+        Some(Target {
+            comp: CompId::new(self.comp.as_deref()?.parse().ok()?),
+            layer: LayerId::new(self.layer.as_deref()?.parse().ok()?),
+            property: PropertyUid::new(self.property.as_deref()?.parse().ok()?),
+            instance: InstancePath::default(),
+        })
+    }
+
+    /// The change this bar collects, or `None` while incomplete.
+    pub fn change(&self) -> Option<SelectionChange> {
+        let factor = self.factor?;
+        if !factor.is_finite() {
+            return None;
+        }
+        Some(SelectionChange::Multiply { channels: ChannelMask(self.channels), factor, overwrite: self.overwrite })
+    }
+
+    /// The one `EditPlan` the agent path also builds (A04 parity): the shared builder over the
+    /// bar's target, range, change, request id and baseline. Every stale, mismatched or invalid
+    /// input is the typed refusal the runtime answers, never a silent retarget.
+    pub fn plan(&self, selection: &SelectionRef, baseline: &EditBaseline) -> Result<EditPlan, SdkError> {
+        let target = self
+            .target()
+            .ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "the numeric bar is incomplete: name the composition, the layer and the property"))?;
+        let change = self.change().ok_or_else(|| SdkError::new(ErrorCode::InvalidValue, "the numeric bar names no finite factor"))?;
+        let range = match self.range {
+            Some(r) => Some(
+                CompFrameRange::new(r.start(), r.end())
+                    .ok_or_else(|| SdkError::new(ErrorCode::InvalidRange, format!("the bar's range [{}, {}) is empty or inverted", r.start(), r.end())))?,
+            ),
+            None => None,
+        };
+        let request_id = self.request_id.as_deref().map(RequestId::new).unwrap_or_default();
+        plan_from_selection(selection, &target, range, &change, request_id, baseline)
+    }
+
+    /// The bar's label: "× 1.2 on [120, 180)" (the selection's own scope when no override).
+    pub fn label(&self, selection: Option<&SelectionRef>) -> String {
+        let range = match (self.range, selection) {
+            (Some(r), _) => format!("[{}, {})", r.start(), r.end()),
+            (None, Some(s)) => format!("[{}, {})", s.range.start().0, s.range.end().0),
+            (None, None) => "[?, ?)".to_string(),
+        };
+        match self.factor {
+            Some(f) if f.is_finite() => format!("× {f} on {range}"),
+            _ => format!("no factor on {range}"),
+        }
+    }
+}
+
+/// One preview display row (the numeric bar's and the agent's shared preview, D03-02).
+pub struct PreviewRow {
+    pub label: String,
+    pub value: String,
+}
+
+/// The shared preview as display rows: the target with its unit, the range, the affected
+/// ranges, the boundary & in-range diffs (old → new), the plan reference and the warnings. No
+/// frame pixels: the default preview reply never ships a full picture (D03-03).
+pub fn preview_rows(p: &NumericPreview) -> Vec<PreviewRow> {
+    let mut rows = vec![
+        PreviewRow { label: "target".into(), value: format!("layer {} · {} ({} {})", p.target.layer, p.target.path, p.target.kind, p.target.unit) },
+        PreviewRow { label: "property".into(), value: format!("@{} · {}", p.target.property, p.target.name) },
+        PreviewRow { label: "range".into(), value: format!("[{}, {})", p.range.start().0, p.range.end().0) },
+        PreviewRow {
+            label: "affected".into(),
+            value: match &p.affected {
+                None => "unknown — recompute everything".into(),
+                Some(ranges) if ranges.is_empty() => "none".into(),
+                Some(ranges) => ranges.iter().map(|r| format!("[{}, {})", r.start().0, r.end().0)).collect::<Vec<_>>().join(", "),
+            },
+        },
+        PreviewRow { label: "plan".into(), value: format!("planRef {} (baseline {})", p.plan.id.0, p.baseline.0) },
+    ];
+    for d in &p.diffs {
+        let position = serde_json::to_value(d.position).map_or_else(|_| "diff".into(), |v| v.as_str().unwrap_or("diff").to_string());
+        rows.push(PreviewRow {
+            label: format!("diff @{} ({position})", d.frame),
+            value: format!("{} → {}", value_text(d.before.as_ref()), value_text(d.after.as_ref())),
+        });
+    }
+    for w in &p.warnings {
+        rows.push(PreviewRow { label: "warning".into(), value: w.clone() });
+    }
+    rows
+}
+
+/// A contract value in the page's words.
+pub fn value_text(v: Option<&Value>) -> String {
+    match v {
+        None => "—".into(),
+        Some(Value::Scalar(x)) => format!("{x}"),
+        Some(Value::Vec2(c)) => format!("({}, {})", c[0], c[1]),
+        Some(Value::Vec3(c)) => format!("({}, {}, {})", c[0], c[1], c[2]),
+        Some(Value::Color(c)) => format!("({}, {}, {}, {})", c[0], c[1], c[2], c[3]),
+        Some(Value::Bool(b)) => format!("{b}"),
+        Some(Value::Enum(i)) => format!("enum #{i}"),
+        Some(Value::Layer(Some(id))) => format!("layer {id}"),
+        Some(Value::Layer(None)) => "layer —".into(),
+        Some(Value::Str(s)) => s.clone(),
+        // Path, Text and Gradient: the debug form names the kind and its content.
+        Some(other) => format!("{other:?}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,5 +572,185 @@ mod tests {
         assert_eq!(info.objects[0].sharing, "isolated");
         assert_eq!(info.objects[1].sharing, "shared-source");
         assert_eq!(info.objects[1].property.as_deref(), Some("3"));
+    }
+    /// A04 parity, page side: the numeric bar and the agent build the one plan through the
+    /// shared builder — the same selection, target, range, change and baseline give the same
+    /// plan from both directions.
+    #[test]
+    fn the_numeric_bar_builds_the_one_plan_the_agent_also_builds() {
+        let selection = SelectionRef {
+            id: "selection-1".into(),
+            session: SessionId::new("s1"),
+            epoch: ProjectEpoch::new(1),
+            revision: Revision::new(42),
+            comp: CompId::new(7),
+            frame: CompFrame::new(126),
+            range: CompFrameRange::new(120, 180).expect("valid"),
+            objects: vec![SelectedObject { layer: LayerId::new(9), basis: "shape fill".into(), ..Default::default() }],
+        };
+        let baseline = EditBaseline { session: SessionId::new("s1"), epoch: ProjectEpoch::new(1), revision: Revision::new(42) };
+        let bar = NumericBar {
+            selection_id: Some("selection-1".into()),
+            comp: Some("7".into()),
+            layer: Some("9".into()),
+            property: Some("81".into()),
+            range: Some(TimeRange::new(120, 180).expect("valid")),
+            factor: Some(1.2),
+            channels: 0b0011,
+            overwrite: false,
+            request_id: Some("edit-27".into()),
+        };
+        assert!(bar.is_complete());
+        let plan = bar.plan(&selection, &baseline).expect("the plan builds");
+        let agent = plan_from_selection(
+            &selection,
+            &bar.target().expect("target"),
+            Some(CompFrameRange::new(120, 180).expect("valid")),
+            &bar.change().expect("change"),
+            RequestId::new("edit-27"),
+            &baseline,
+        )
+        .expect("the agent's plan builds");
+        assert_eq!(plan, agent, "the bar and the agent build the same plan");
+        assert_eq!(plan.expected_revision, Revision::new(42));
+        assert_eq!(bar.label(Some(&selection)), "× 1.2 on [120, 180)");
+        // No range override: the selection's own confirmed scope is used.
+        let bare = NumericBar {
+            factor: Some(1.2),
+            channels: 0b0011,
+            comp: Some("7".into()),
+            layer: Some("9".into()),
+            property: Some("81".into()),
+            ..Default::default()
+        };
+        let plan = bare.plan(&selection, &baseline).expect("the plan builds");
+        assert_eq!(
+            plan.operations[0],
+            effectcraft_contracts::ops::Operation::Multiply { range: selection.range, channels: ChannelMask::XY, factor: 1.2, overwrite: false }
+        );
+    }
+
+    /// Every incomplete, non-finite, stale or mismatched input is the typed refusal the runtime
+    /// answers, never a silent retarget.
+    #[test]
+    fn the_numeric_bar_refuses_incomplete_and_invalid_inputs() {
+        let selection = SelectionRef {
+            id: "selection-1".into(),
+            session: SessionId::new("s1"),
+            epoch: ProjectEpoch::new(1),
+            revision: Revision::new(42),
+            comp: CompId::new(7),
+            frame: CompFrame::new(126),
+            range: CompFrameRange::new(120, 180).expect("valid"),
+            objects: vec![SelectedObject { layer: LayerId::new(9), basis: "shape fill".into(), ..Default::default() }],
+        };
+        let baseline = EditBaseline { session: SessionId::new("s1"), epoch: ProjectEpoch::new(1), revision: Revision::new(42) };
+        let mut bar = NumericBar { comp: Some("7".into()), layer: Some("9".into()), property: Some("81".into()), ..Default::default() };
+        // No factor yet: incomplete.
+        assert!(!bar.is_complete());
+        let err = bar.plan(&selection, &baseline).expect_err("no factor");
+        assert_eq!(err.code, ErrorCode::InvalidValue);
+        // A non-finite factor is not a change.
+        bar.factor = Some(f64::NAN);
+        assert!(bar.change().is_none());
+        bar.factor = Some(1.2);
+        // A target outside the selection's composition.
+        bar.comp = Some("8".into());
+        let err = bar.plan(&selection, &baseline).expect_err("wrong comp");
+        assert_eq!(err.code, ErrorCode::UnknownTarget);
+        // A layer the selection does not confirm.
+        bar.comp = Some("7".into());
+        bar.layer = Some("99".into());
+        let err = bar.plan(&selection, &baseline).expect_err("unconfirmed layer");
+        assert_eq!(err.code, ErrorCode::StaleSelection);
+        // A baseline from another generation.
+        bar.layer = Some("9".into());
+        let other = EditBaseline { session: SessionId::new("s1"), epoch: ProjectEpoch::new(2), revision: Revision::new(42) };
+        let err = bar.plan(&selection, &other).expect_err("wrong epoch");
+        assert_eq!(err.code, ErrorCode::WrongEpoch);
+        // (An empty or inverted range cannot even be represented: `TimeRange::new` refuses it
+        // at construction, and `plan`'s range check is the runtime's backstop for the same
+        // rule — the wire boundary's `edit.preview` answers the typed `InvalidRange` refusal.)
+        assert!(TimeRange::new(120, 120).is_none());
+        assert!(TimeRange::new(180, 120).is_none());
+    }
+
+    /// The four status slots show independently: one failing never overwrites another's result.
+    #[test]
+    fn the_status_lines_show_the_four_slots_independently() {
+        let board = StatusBoard {
+            edit_status: StatusSlot::ok("applied; revision 43", Some(43)),
+            refresh_status: StatusSlot::pending("the dirty frames re-render", Some(43)),
+            save_status: StatusSlot::default(),
+            export_status: StatusSlot::refused(&SdkError::new(ErrorCode::InsufficientResources, "no export encoder")),
+        };
+        let lines = status_lines(&board);
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0].slot, "edit");
+        assert_eq!(lines[0].state, "ok");
+        assert_eq!(lines[0].revision.as_deref(), Some("43"));
+        assert_eq!(lines[1].state, "pending");
+        assert_eq!(lines[2].slot, "save");
+        assert_eq!(lines[2].state, "idle", "the save slot is untouched by the other results");
+        assert_eq!(lines[3].slot, "export");
+        assert_eq!(lines[3].state, "refused");
+    }
+
+    /// The preview rows name the target with its unit, the range, the affected ranges, the
+    /// boundary diffs (old → new) and the warnings — and never a frame's pixels.
+    #[test]
+    fn preview_rows_label_target_unit_diffs_and_warnings() {
+        use effectcraft_contracts::ids::PlanId;
+        use effectcraft_contracts::refs::PlanRef;
+        use effectcraft_viewer::edit::{DiffPosition, EditTargetInfo, NumericPreview, ValueDiff};
+        let preview = NumericPreview {
+            plan: PlanRef {
+                id: PlanId::new(3),
+                fingerprint: "fp".into(),
+                session: SessionId::new("s1"),
+                epoch: ProjectEpoch::new(1),
+                baseline: Revision::new(42),
+            },
+            selection: SelectionRef::default(),
+            baseline: Revision::new(42),
+            range: CompFrameRange::new(120, 180).expect("valid"),
+            target: EditTargetInfo {
+                comp: 7,
+                layer: 9,
+                property: 81,
+                path: "transform/scale".into(),
+                name: "Scale".into(),
+                match_id: "scale".into(),
+                kind: "vec3".into(),
+                unit: "%".into(),
+            },
+            affected: Some(vec![CompFrameRange::new(120, 180).expect("valid")]),
+            diffs: vec![
+                ValueDiff {
+                    frame: 119,
+                    position: DiffPosition::StartMinus1,
+                    before: Some(Value::Vec3([105.0, 107.0, 95.0])),
+                    after: Some(Value::Vec3([105.0, 107.0, 95.0])),
+                },
+                ValueDiff {
+                    frame: 126,
+                    position: DiffPosition::InRange,
+                    before: Some(Value::Vec3([105.0, 107.0, 95.0])),
+                    after: Some(Value::Vec3([126.0, 128.4, 95.0])),
+                },
+            ],
+            changes: vec![],
+            warnings: vec!["cross-frame-effects: spread one frame past".into()],
+        };
+        let rows = preview_rows(&preview);
+        let text = rows.iter().map(|r| format!("{}: {}", r.label, r.value)).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("layer 9 · transform/scale (vec3 %)"), "{text}");
+        assert!(text.contains("[120, 180)"), "{text}");
+        assert!(text.contains("diff @119 (start_minus1)"), "{text}");
+        assert!(text.contains("(105, 107, 95) → (126, 128.4, 95)"), "{text}");
+        assert!(text.contains("planRef 3 (baseline 42)"), "{text}");
+        assert!(text.contains("warning"), "{text}");
+        // The rows never carry pixels.
+        assert!(rows.iter().all(|r| !r.value.contains("rgba")), "{text}");
     }
 }
