@@ -18,6 +18,11 @@ use effectcraft_project::Footage;
 pub use effectcraft_script as script;
 
 pub mod app_dirs;
+/// The D00-01 reproducible baseline fixtures (the dual-halo project, the A01 marker WAV and its
+/// verifier, the 720-frame performance copy): the crate's integration tests and the
+/// `d01_acceptance` benchmark example build on these exact generators, so both derive
+/// byte-identical inputs from one definition.
+pub mod fixtures;
 
 struct MediaImporter;
 
