@@ -2612,6 +2612,7 @@ dependencies = [
  "craft-docpath",
  "effectcraft-aep",
  "effectcraft-color",
+ "effectcraft-contracts",
  "effectcraft-effects",
  "effectcraft-geom",
  "effectcraft-interchange",

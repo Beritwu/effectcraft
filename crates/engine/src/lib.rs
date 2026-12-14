@@ -26,6 +26,7 @@ pub mod project_reload;
 pub mod render_queue;
 pub mod replay;
 pub mod scriptui;
+pub mod sdk;
 mod settings;
 mod system;
 pub mod viewer;
@@ -177,11 +178,25 @@ pub struct Session {
     pub events: Vec<Event>,
     /// Commands executed: (id, params).
     pub journal: Vec<(String, Value)>,
-    /// Committed SDK plan receipts by request number, for the current project only
-    /// (docs/native-sdk.zh-CN.md §4.1): the same request number with the same plan returns the
-    /// original receipt, a different plan under it is refused. Cleared on project replace so a
-    /// receipt can never answer for another project.
-    pub sdk_receipts: std::collections::BTreeMap<String, commands::sdk::Stored>,
+    /// Committed SDK plan receipts by request id, for the current project only
+    /// (docs/native-sdk.zh-CN.md §4.1): the same request id with the same plan returns the
+    /// original receipt, a different plan under it is refused. Shared by the `sdk.edit` command
+    /// and the typed SDK ([`sdk::SdkSession`]), so a request number dedups across both surfaces.
+    /// Cleared on project replace so a receipt can never answer for another project.
+    pub sdk_receipts: std::collections::BTreeMap<effectcraft_contracts::ids::RequestId, commands::sdk::Stored>,
+    /// Prepared (previewed) SDK plans awaiting their single-use commit ([`sdk::SdkSession`]'s
+    /// `commit_preview`, D01-05), keyed by plan id: bounded to [`sdk::MAX_PREPARED_PLANS`] (the
+    /// oldest is evicted first). Not cleared on project replace — the [`Session::project_epoch`]
+    /// guard refuses a prepared plan of an earlier generation with the precise `WrongEpoch` code.
+    pub sdk_plans: std::collections::BTreeMap<effectcraft_contracts::ids::PlanId, sdk::PreparedPlan>,
+    /// This session's identity (docs/development/CONTRACTS.md): every reference the typed SDK
+    /// hands out names it, and a reference from another session is refused.
+    pub session_id: effectcraft_contracts::ids::SessionId,
+    /// The generation of the project this session holds: 1 for the session's own project,
+    /// advanced monotonically by every replacement ([`Session::replace_project`]), which
+    /// invalidates every reference an earlier generation handed out
+    /// (`effectcraft_contracts::refs::PlanRef::is_current`).
+    pub project_epoch: effectcraft_contracts::ids::ProjectEpoch,
     /// Processed-layer pixels reused across frames and edits (content-keyed, never stale).
     pub layer_cache: Arc<LayerCache>,
     /// Set when this project closes ([`Session::replace_project`]), then replaced by a fresh flag
@@ -424,6 +439,9 @@ impl Default for Session {
             events: vec![],
             journal: vec![],
             sdk_receipts: Default::default(),
+            sdk_plans: Default::default(),
+            session_id: new_session_id(),
+            project_epoch: effectcraft_contracts::ids::ProjectEpoch::new(1),
             layer_cache: Arc::new(LayerCache::default()),
             project_closed: Default::default(),
             crypto_probe: Default::default(),
@@ -478,6 +496,16 @@ impl Default for Session {
             confinement: None,
         }
     }
+}
+
+/// A fresh session identity: monotonic within the process, distinct across processes by the
+/// start time (no uuid dependency; the id names the session, it is not a credential).
+fn new_session_id() -> effectcraft_contracts::ids::SessionId {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    effectcraft_contracts::ids::SessionId::new(format!("sess-{nanos:x}-{n:x}"))
 }
 
 #[cfg(test)]

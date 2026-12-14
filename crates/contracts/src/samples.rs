@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn operations_are_typed() {
         let s = a04_multiply();
-        let op = Operation::Multiply { range: s.range, channels: s.channels, factor: s.factor };
+        let op = Operation::Multiply { range: s.range, channels: s.channels, factor: s.factor, overwrite: false };
         let json = serde_json::to_string(&op).unwrap_or_default();
         assert!(json.contains("\"Multiply\""));
     }

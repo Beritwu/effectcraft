@@ -62,6 +62,7 @@ mod replace_source;
 mod rig3d;
 pub(crate) mod roto;
 mod scale_comp;
+mod sdk;
 mod selection_order;
 mod sequence;
 mod session;

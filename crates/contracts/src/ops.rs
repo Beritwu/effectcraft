@@ -63,11 +63,25 @@ pub enum Operation {
     /// Multiply the selected numeric channels of the target by `factor` inside `range`
     /// (composition frames), leaving its original keys, expression and values outside the range
     /// untouched. The runtime applies the modifier once per instance after expression evaluation
-    /// and before geometry transforms. `factor` must be finite.
-    Multiply { range: CompFrameRange, channels: ChannelMask, factor: f64 },
+    /// and before geometry transforms. `factor` must be finite. `overwrite` replaces an existing
+    /// modifier on the same range and channels instead of stacking a second one; the default
+    /// (`false`) refuses the range as ambiguous.
+    Multiply {
+        range: CompFrameRange,
+        channels: ChannelMask,
+        factor: f64,
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// Replace or add the given keys in one operation. Times are layer ticks: the SDK treats
-    /// them exactly as stored and checks for collisions before publishing.
-    WriteKeys { keys: Vec<KeyWrite> },
+    /// them exactly as stored and checks for collisions before publishing. `overwrite` replaces
+    /// existing keys at the same layer times instead of refusing them; the default (`false`)
+    /// refuses: an overwrite is only ever explicit.
+    WriteKeys {
+        keys: Vec<KeyWrite>,
+        #[serde(default)]
+        overwrite: bool,
+    },
 }
 
 /// One typed key to write. `in_interp`/`out_interp` set the interpolation of a *new* key; an
@@ -161,5 +175,22 @@ mod tests {
         assert!(!ChannelMask::XY.contains(2));
         assert!(ChannelMask::ALL.contains(3));
         assert_eq!(ChannelMask::ALL.within(2), ChannelMask::XY);
+    }
+
+    /// JSON written before the `overwrite` field still deserializes, as the default (refuse
+    /// overwrites), and an explicit `overwrite` round-trips (D01-03: committed plan JSON on the
+    /// wire keeps working).
+    #[test]
+    fn overwrite_defaults_to_refusing_and_round_trips() {
+        let legacy = r#"{"Multiply": {"range": {"start": 120, "end": 180}, "channels": 3, "factor": 1.2}}"#;
+        let op: Operation = serde_json::from_str(legacy).expect("legacy JSON");
+        assert_eq!(op, Operation::Multiply { range: CompFrameRange::new(120, 180).expect("range"), channels: ChannelMask(3), factor: 1.2, overwrite: false });
+        let legacy_keys = r#"{"WriteKeys": {"keys": [{"time": 508032000000, "value": {"t": "Vec3", "v": [100.0, 100.0, 100.0]}}]}}"#;
+        let op: Operation = serde_json::from_str(legacy_keys).expect("legacy JSON");
+        assert!(matches!(op, Operation::WriteKeys { overwrite: false, .. }), "{op:?}");
+        let explicit = r#"{"Multiply": {"range": {"start": 120, "end": 180}, "channels": 3, "factor": 1.2, "overwrite": true}}"#;
+        let op: Operation = serde_json::from_str(explicit).expect("explicit JSON");
+        let json = serde_json::to_string(&op).expect("serialize");
+        assert!(json.contains("\"overwrite\":true"), "{json}");
     }
 }

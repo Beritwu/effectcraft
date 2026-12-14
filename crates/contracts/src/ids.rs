@@ -73,6 +73,12 @@ impl SessionId {
     }
 }
 
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// A caller-chosen request identity: the deduplication key of one edit submission. A retry with
 /// the same id and the same normalized intent returns the original receipt; a different intent
 /// under the same id is a conflict.

@@ -155,6 +155,26 @@ fn a_native_write_path_check_refuses_the_files_the_project_reads() {
     assert!(free.check_write_path(&outside.join("x.png").to_string_lossy()).is_ok());
 }
 
+/// A write path that is a file symlink to a file the project reads is refused through the real
+/// path it resolves to, not only through the spelled path (D01-03): `Confinement::check` resolves
+/// links inside the roots, and the source guard is applied to what the write would land on.
+#[cfg(unix)]
+#[test]
+fn a_file_symlink_to_protected_footage_is_refused_on_write() {
+    let (_tmp, read, write, _outside) = folders();
+    let footage_path = write.join("clip.png");
+    std::fs::write(&footage_path, b"x").unwrap();
+    std::os::unix::fs::symlink(&footage_path, write.join("link.png")).unwrap();
+    let mut s = confined(std::slice::from_ref(&read), std::slice::from_ref(&write));
+    Arc::make_mut(&mut s.project).add_item("clip", crate::color::Label::None, None, ItemKind::Footage(footage_at(&footage_path)));
+    // The spelled link is not a protected file; the real path it resolves to is the project's
+    // footage, and the write check refuses it through that.
+    let err = s.check_write_path(&write.join("link.png").to_string_lossy()).unwrap_err().to_string();
+    assert!(err.contains("footage"), "{err}");
+    // A file the project doesn't read still writes.
+    assert!(s.check_write_path(&write.join("plain.png").to_string_lossy()).is_ok());
+}
+
 /// A replay runs through `Session::execute`, so a confined session's roots bind it: a step
 /// targeting a path outside is refused (and journaled never), one inside runs, and a start
 /// project outside the roots is refused too.

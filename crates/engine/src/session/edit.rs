@@ -43,12 +43,15 @@ impl Session {
     /// The shared body of [`Session::edit`] and [`Session::edit_text_doc`].
     ///
     /// Runs `f` on a clone of the project and editor state, then synchronizes derived data (global
-    /// light and Essential Graphics), queues invalidated Warp Stabilizer/camera-tracker work and
-    /// Roto Brush instances needing re-propagation in the `*_pending` lists. If the clone has the same
-    /// content the project and history are left as they were (only editor-state changes from `f`
-    /// are kept) and no revision is bumped; otherwise the previous project is recorded as an
-    /// undo step under `label`, unless it merges with the current merge key (then the redo branch
-    /// is dropped). An `Err` from `f` propagates with the session unchanged.
+    /// light and Essential Graphics) and computes the Warp Stabilizer/camera-tracker work and Roto
+    /// Brush instances needing re-propagation. The queued todos are staged locally and join the
+    /// session's `*_pending` lists only once the edit is published (docs/native-sdk.zh-CN.md §4.4):
+    /// if the clone has the same content the project and history are left as they were (only
+    /// editor-state changes from `f` are kept), no revision is bumped and no todo is queued, so a
+    /// no-op — a value set to what it already was, a rolled-back change, a no-op plan — never
+    /// leaves a ghost behind. Otherwise the previous project is recorded as an undo step under
+    /// `label`, unless it merges with the current merge key (then the redo branch is dropped). An
+    /// `Err` from `f` propagates with the session unchanged.
     fn edit_inner(&mut self, label: &str, merge: Option<&str>, f: &mut dyn FnMut(&mut Project, &mut EditorState) -> Result<()>) -> Result<()> {
         if self.script_ui.render_host.is_some() {
             return Err(EngineError::Other(crate::scriptui::RENDER_WAIT_MESSAGE.into()));
@@ -63,25 +66,15 @@ impl Session {
         effectcraft_project::essential::sync_project(&before, &mut p);
         // Every template instance has an identity, so a caller can tell when its instance is gone.
         effectcraft_project::essential::assign_instance_ids(&mut p);
-        // Warp Stabilizer analyses made from other frames are cleared (and queued again).
-        for w in warp::invalidate(&before, &mut p) {
-            if !self.warp_pending.contains(&w) {
-                self.warp_pending.push(w);
-            }
-        }
+        // Warp Stabilizer analyses made from other frames are cleared (and staged for the queues
+        // below).
+        let warp_todo = warp::invalidate(&before, &mut p);
         // So are 3D Camera Tracker tracks (and solves made with other settings).
-        for w in camera_track::invalidate(&before, &mut p) {
-            if !self.camera_pending.contains(&w) {
-                self.camera_pending.push(w);
-            }
-        }
+        let camera_todo = camera_track::invalidate(&before, &mut p);
         // Roto Brush Input Keys follow the frames; edited instances propagate again.
-        for r in roto::sync(&before, &mut p) {
-            if !self.roto_pending.contains(&r) {
-                self.roto_pending.push(r);
-            }
-        }
-        // Nothing changed (a value set to what it already was): no undo step, not modified.
+        let roto_todo = roto::sync(&before, &mut p);
+        // Nothing changed (a value set to what it already was): no undo step, not modified, and
+        // the staged todos are dropped with the working copy.
         if p.same_content(&before) {
             self.state = st;
             return Ok(());
@@ -97,6 +90,22 @@ impl Session {
         self.history.merge_key = merge.map(str::to_string);
         self.project = Arc::new(p);
         self.state = st;
+        // The derived todos join the session queues only with the published edit (§4.4).
+        for w in warp_todo {
+            if !self.warp_pending.contains(&w) {
+                self.warp_pending.push(w);
+            }
+        }
+        for w in camera_todo {
+            if !self.camera_pending.contains(&w) {
+                self.camera_pending.push(w);
+            }
+        }
+        for r in roto_todo {
+            if !self.roto_pending.contains(&r) {
+                self.roto_pending.push(r);
+            }
+        }
         self.bump();
         Ok(())
     }
@@ -245,6 +254,12 @@ impl Session {
         self.roto_pending.clear();
         self.drop_tasks();
         self.script_ui.project_epoch = self.script_ui.project_epoch.wrapping_add(1);
+        // The typed SDK's project generation advances with the replacement: every reference an
+        // earlier generation handed out (plan refs, receipts, selections) is refused from now on,
+        // even where ids collide (docs/development/CONTRACTS.md). Prepared plans are kept (they
+        // are bounded) so committing one answers the precise `WrongEpoch` refusal instead of an
+        // "unknown plan".
+        self.project_epoch = effectcraft_contracts::ids::ProjectEpoch::new(self.project_epoch.get().saturating_add(1));
         // A receipt belongs to the project it was committed in; a new project answers nothing.
         self.sdk_receipts.clear();
         p.fix_next_id();

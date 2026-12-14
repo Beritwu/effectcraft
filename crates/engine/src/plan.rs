@@ -7,7 +7,14 @@
 //! history step, one revision, one `ProjectChanged` and one journal entry. The SDK's preview and
 //! the `sdk.edit` command share this module, so preview, apply, rendering, queries and export all
 //! judge interval modifiers and key writes the same way.
+//!
+//! The typed contract surface (`effectcraft_contracts::ops`) converts into these native operations
+//! (`impl From<effectcraft_contracts::ops::Operation> for PlanOp`), and every refusal carries the
+//! contract's [`ErrorCode`](effectcraft_contracts::error::ErrorCode) next to its message, so the
+//! JSON command layer and the typed SDK report the same failure the same way.
 
+use effectcraft_contracts::error::ErrorCode;
+use effectcraft_contracts::ops::{ChannelMask, KeyInterp};
 use effectcraft_keyframe::{Interp, Keyframe, set_key};
 use effectcraft_project::{Comp, IntervalModifier, ItemId, LayerId, Project, Property, Uid};
 use effectcraft_time::{FrameRate, Tick};
@@ -30,8 +37,8 @@ pub struct PlanTarget {
 }
 
 impl PlanTarget {
-    fn invalid(operation: usize, message: impl Into<String>) -> PlanError {
-        PlanError { operation, message: message.into() }
+    fn invalid(code: ErrorCode, operation: usize, message: impl Into<String>) -> PlanError {
+        PlanError { code, operation, message: message.into() }
     }
 }
 
@@ -43,7 +50,7 @@ pub enum PlanOp {
     /// transforms; the original keys and expression stay. `overwrite` replaces an existing
     /// modifier on the same range and channels instead of stacking a second one (the default
     /// refuses the range as ambiguous).
-    Multiply { start_frame: i64, end_frame: i64, channels: u8, factor: f64, overwrite: bool },
+    Multiply { start_frame: i64, end_frame: i64, channels: ChannelMask, factor: f64, overwrite: bool },
     /// Write the given layer-time keys in one operation. `overwrite` replaces existing keys at
     /// the same layer times instead of refusing them (the default refuses: an overwrite is only
     /// ever explicit).
@@ -59,6 +66,44 @@ pub struct PlanKey {
     pub in_interp: Option<Interp>,
     pub out_interp: Option<Interp>,
     pub label: u8,
+}
+
+/// The typed contract operation as the engine's native operation: both describe the same intent
+/// (the contract is the typed/wire surface, [`PlanOp`] the native one), so a plan converts once
+/// and every surface executes the same code.
+impl From<effectcraft_contracts::ops::Operation> for PlanOp {
+    fn from(op: effectcraft_contracts::ops::Operation) -> Self {
+        match op {
+            effectcraft_contracts::ops::Operation::Multiply { range, channels, factor, overwrite } => {
+                PlanOp::Multiply { start_frame: range.start().0, end_frame: range.end().0, channels, factor, overwrite }
+            }
+            effectcraft_contracts::ops::Operation::WriteKeys { keys, overwrite } => {
+                PlanOp::WriteKeys { keys: keys.into_iter().map(PlanKey::from).collect(), overwrite }
+            }
+        }
+    }
+}
+
+impl From<effectcraft_contracts::ops::KeyWrite> for PlanKey {
+    fn from(k: effectcraft_contracts::ops::KeyWrite) -> Self {
+        PlanKey {
+            time: k.time.0,
+            value: k.value.to_json(),
+            in_interp: k.in_interp.map(contract_interp),
+            out_interp: k.out_interp.map(contract_interp),
+            label: k.label,
+        }
+    }
+}
+
+/// The contract's key interpolation as the engine's (both are closed `Linear | Bezier | Hold`
+/// sets; neither type is local, so this is a function, not an `impl From`).
+fn contract_interp(k: KeyInterp) -> Interp {
+    match k {
+        KeyInterp::Linear => Interp::Linear,
+        KeyInterp::Bezier => Interp::Bezier,
+        KeyInterp::Hold => Interp::Hold,
+    }
 }
 
 /// What applying a plan did.
@@ -79,9 +124,11 @@ impl ApplyReport {
 }
 
 /// A refusal, naming the operation (0-based) where one applies. Nothing is published by the
-/// session, which discards the working copy.
+/// session, which discards the working copy. `code` is the typed contract error code: the JSON
+/// command layer shows `message`, the typed SDK reports both.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanError {
+    pub code: ErrorCode,
     pub operation: usize,
     pub message: String,
 }
@@ -179,7 +226,7 @@ pub fn still_applies(project: &Project, target: &PlanTarget, ops: &[PlanOp]) -> 
             }
             let start = comp.frame_rate.tick_of(*start_frame);
             let end = comp.frame_rate.tick_of(*end_frame);
-            prop.modifiers.iter().any(|m| m.start == start && m.end == end && m.channels == *channels && m.factor == *factor)
+            prop.modifiers.iter().any(|m| m.start == start && m.end == end && m.channels == channels.0 && m.factor == *factor)
         }
         PlanOp::WriteKeys { keys, .. } => {
             keys.iter().all(|k| prop.keys.iter().any(|frame| frame.time == k.time && prop.value.coerce_json(&k.value).is_some_and(|want| frame.value == want)))
@@ -237,7 +284,7 @@ pub fn parse(params: &Json) -> Result<(PlanTarget, Vec<PlanOp>), String> {
                 }
                 let factor = body.get("factor").and_then(Json::as_f64).ok_or_else(|| format!("operation {}: `factor` must be a number", i + 1))?;
                 let overwrite = b_p(body.get("overwrite")).ok_or_else(|| format!("operation {}: `overwrite` must be a boolean", i + 1))?;
-                out.push(PlanOp::Multiply { start_frame, end_frame, channels: channels as u8, factor, overwrite });
+                out.push(PlanOp::Multiply { start_frame, end_frame, channels: ChannelMask(channels as u8), factor, overwrite });
             }
             "writeKeys" => {
                 let keys = body.get("keys").and_then(Json::as_array).ok_or_else(|| format!("operation {}: `writeKeys.keys` must be an array", i + 1))?;
@@ -302,22 +349,29 @@ fn interp_p(v: Option<&Json>) -> Result<Option<Interp>, String> {
 }
 
 /// The last composition frame index + 1 for `comp` (its duration in whole frames).
-fn frame_count(comp: &Comp) -> i64 {
+pub(crate) fn frame_count(comp: &Comp) -> i64 {
     let last = comp.frame_rate.frame_at(comp.duration - comp.frame_duration()).max(0);
     last.saturating_add(1)
 }
 
 /// Validate the whole plan against `project` without changing it.
 pub fn validate(project: &Project, target: &PlanTarget, ops: &[PlanOp]) -> Result<(), PlanError> {
-    let comp = project.comp(target.comp).ok_or_else(|| PlanTarget::invalid(0, format!("no composition {} in this project", target.comp.0)))?;
-    let layer = comp.layer(target.layer).ok_or_else(|| PlanTarget::invalid(0, format!("no layer {} in composition {}", target.layer.0, target.comp.0)))?;
-    let prop =
-        layer.props.find(target.property).ok_or_else(|| PlanTarget::invalid(0, format!("no property uid {} on layer {}", target.property, target.layer.0)))?;
+    let comp = project
+        .comp(target.comp)
+        .ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, 0, format!("no composition {} in this project", target.comp.0)))?;
+    let layer = comp
+        .layer(target.layer)
+        .ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, 0, format!("no layer {} in composition {}", target.layer.0, target.comp.0)))?;
+    let prop = layer
+        .props
+        .find(target.property)
+        .ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, 0, format!("no property uid {} on layer {}", target.property, target.layer.0)))?;
     validate_property(prop, target, layer)?;
     // An operation on a separated Position would never reach the picture (the renderer reads
     // PositionX/Y/Z, not the combined property): refuse it instead of writing a silent no-op.
     if separated_position(layer, target.property) && ops.iter().any(|op| matches!(op, PlanOp::Multiply { .. } | PlanOp::WriteKeys { .. })) {
         return Err(PlanTarget::invalid(
+            ErrorCode::NotWritable,
             0,
             format!("layer {} has Separate Dimensions on Position; edit positionX, positionY or positionZ instead", target.layer.0),
         ));
@@ -368,12 +422,12 @@ impl PlanShadow {
                 if *factor != 1.0 {
                     let start = frame_rate.tick_of(*start_frame);
                     let end = frame_rate.tick_of(*end_frame);
-                    match self.modifiers.iter().position(|(s, e, c, _)| *s == start && *e == end && *c == *channels) {
+                    match self.modifiers.iter().position(|(s, e, c, _)| *s == start && *e == end && *c == channels.0) {
                         // An overwrite of the same range and channels replaces that entry's
                         // factor in place, mirroring `apply`: the shadow holds exactly the
                         // modifier in effect afterwards, never both the old and the new one.
                         Some(at) => self.modifiers[at].3 = *factor,
-                        None => self.modifiers.push((start, end, *channels, *factor)),
+                        None => self.modifiers.push((start, end, channels.0, *factor)),
                     }
                 }
             }
@@ -393,15 +447,20 @@ impl PlanShadow {
                 }
                 let start = frame_rate.tick_of(*start_frame);
                 let end = frame_rate.tick_of(*end_frame);
-                if self.modifiers.iter().any(|(s, e, c, f)| *s == start && *e == end && *c == *channels && *f != *factor) {
-                    let stored = self.stored_modifiers.iter().any(|(s, e, c, f)| *s == start && *e == end && *c == *channels && *f != *factor);
+                if self.modifiers.iter().any(|(s, e, c, f)| *s == start && *e == end && *c == channels.0 && *f != *factor) {
+                    let stored = self.stored_modifiers.iter().any(|(s, e, c, f)| *s == start && *e == end && *c == channels.0 && *f != *factor);
                     return Err(PlanTarget::invalid(
+                        ErrorCode::NotWritable,
                         i,
                         if stored {
-                            format!("a different modifier already multiplies this exact range on channels {channels:#06b}; pass overwrite: true to replace it")
+                            format!(
+                                "a different modifier already multiplies this exact range on channels {:#06b}; pass overwrite: true to replace it",
+                                channels.0
+                            )
                         } else {
                             format!(
-                                "an earlier operation in this plan already multiplies the range [{start_frame}, {end_frame}) on channels {channels:#06b} with a different factor; pass overwrite: true to replace it"
+                                "an earlier operation in this plan already multiplies the range [{start_frame}, {end_frame}) on channels {:#06b} with a different factor; pass overwrite: true to replace it",
+                                channels.0
                             )
                         },
                     ));
@@ -416,6 +475,7 @@ impl PlanShadow {
                     Some(k) => {
                         let stored = self.stored_keys.contains(&k.time);
                         Err(PlanTarget::invalid(
+                            ErrorCode::DuplicateKeyTime,
                             i,
                             if stored {
                                 format!("the property already has a key at layer time {}; pass overwrite: true to replace it", k.time.0)
@@ -433,12 +493,12 @@ impl PlanShadow {
 
 fn validate_property(prop: &Property, target: &PlanTarget, layer: &effectcraft_project::Layer) -> Result<(), PlanError> {
     if prop.static_only {
-        return Err(PlanTarget::invalid(0, format!("property {} cannot be edited (it is static)", target.property)));
+        return Err(PlanTarget::invalid(ErrorCode::NotWritable, 0, format!("property {} cannot be edited (it is static)", target.property)));
     }
     // The layer's lock switch protects its properties like any other UI protection: the command
     // layer refuses locked layers, and the native path must not be the way around it.
     if layer.switches.locked {
-        return Err(PlanTarget::invalid(0, format!("layer {} is locked; unlock it to edit its properties", target.layer.0)));
+        return Err(PlanTarget::invalid(ErrorCode::NotWritable, 0, format!("layer {} is locked; unlock it to edit its properties", target.layer.0)));
     }
     Ok(())
 }
@@ -454,29 +514,42 @@ fn validate_op(frame_rate: FrameRate, frames: i64, prop: &Property, op: &PlanOp,
     match op {
         PlanOp::Multiply { start_frame, end_frame, channels, factor, .. } => {
             if *start_frame < 0 || end_frame <= start_frame {
-                return Err(PlanTarget::invalid(i, format!("multiply range [{start_frame}, {end_frame}) is empty or negative")));
+                return Err(PlanTarget::invalid(ErrorCode::InvalidRange, i, format!("multiply range [{start_frame}, {end_frame}) is empty or negative")));
             }
             if *end_frame > frames {
-                return Err(PlanTarget::invalid(i, format!("multiply range ends at frame {end_frame}, past the composition's {frames} frames")));
+                return Err(PlanTarget::invalid(
+                    ErrorCode::InvalidRange,
+                    i,
+                    format!("multiply range ends at frame {end_frame}, past the composition's {frames} frames"),
+                ));
             }
             if end_frame - start_frame > MAX_INTERVAL_FRAMES {
-                return Err(PlanTarget::invalid(i, format!("multiply range spans {:?} frames; the limit is {MAX_INTERVAL_FRAMES}", end_frame - start_frame)));
+                return Err(PlanTarget::invalid(
+                    ErrorCode::InvalidRange,
+                    i,
+                    format!("multiply range spans {:?} frames; the limit is {MAX_INTERVAL_FRAMES}", end_frame - start_frame),
+                ));
             }
             if !factor.is_finite() {
-                return Err(PlanTarget::invalid(i, "multiply factor must be finite"));
+                return Err(PlanTarget::invalid(ErrorCode::InvalidValue, i, "multiply factor must be finite"));
             }
             let dims = prop.value.dims();
             if dims == 0 || !prop.value.interpolates() {
-                return Err(PlanTarget::invalid(i, format!("property type {} cannot be scaled (numeric values only)", prop.value.kind_name())));
+                return Err(PlanTarget::invalid(
+                    ErrorCode::UnsupportedValue,
+                    i,
+                    format!("property type {} cannot be scaled (numeric values only)", prop.value.kind_name()),
+                ));
             }
             let allowed = (1u8 << dims.min(8)) - 1;
-            if *channels == 0 {
-                return Err(PlanTarget::invalid(i, "channels are empty: choose x, y, z or w"));
+            if channels.is_empty() {
+                return Err(PlanTarget::invalid(ErrorCode::InvalidValue, i, "channels are empty: choose x, y, z or w"));
             }
-            if channels & !allowed != 0 {
+            if channels.0 & !allowed != 0 {
                 return Err(PlanTarget::invalid(
+                    ErrorCode::InvalidValue,
                     i,
-                    format!("channels {channels:#06b} name a component this {} property does not have", prop.value.kind_name()),
+                    format!("channels {:#06b} name a component this {} property does not have", channels.0, prop.value.kind_name()),
                 ));
             }
             let _ = frame_rate;
@@ -485,25 +558,33 @@ fn validate_op(frame_rate: FrameRate, frames: i64, prop: &Property, op: &PlanOp,
         PlanOp::WriteKeys { keys, .. } => {
             let dims = prop.value.dims();
             if dims == 0 {
-                return Err(PlanTarget::invalid(i, format!("property type {} does not take keyframes", prop.value.kind_name())));
+                return Err(PlanTarget::invalid(ErrorCode::UnsupportedValue, i, format!("property type {} does not take keyframes", prop.value.kind_name())));
             }
             if keys.len() > MAX_KEYS {
-                return Err(PlanTarget::invalid(i, format!("{} keys exceed the limit of {MAX_KEYS}", keys.len())));
+                return Err(PlanTarget::invalid(ErrorCode::BudgetExceeded, i, format!("{} keys exceed the limit of {MAX_KEYS}", keys.len())));
             }
             let mut times: Vec<Tick> = Vec::with_capacity(keys.len());
             for (k, key) in keys.iter().enumerate() {
                 if key.time < Tick::MIN || key.time > Tick::MAX {
-                    return Err(PlanTarget::invalid(i, format!("key {}: time {} is out of range", k + 1, key.time.0)));
+                    return Err(PlanTarget::invalid(ErrorCode::InvalidValue, i, format!("key {}: time {} is out of range", k + 1, key.time.0)));
                 }
                 if prop.value.coerce_json(&key.value).is_none() {
-                    return Err(PlanTarget::invalid(i, format!("key {}: value {} does not fit a {} property", k + 1, key.value, prop.value.kind_name())));
+                    return Err(PlanTarget::invalid(
+                        ErrorCode::InvalidValue,
+                        i,
+                        format!("key {}: value {} does not fit a {} property", k + 1, key.value, prop.value.kind_name()),
+                    ));
                 }
                 times.push(key.time);
             }
             times.sort_unstable();
             for pair in times.windows(2) {
                 if pair[0] == pair[1] {
-                    return Err(PlanTarget::invalid(i, format!("two keys share the layer time {}; merge them before writing", pair[0].0)));
+                    return Err(PlanTarget::invalid(
+                        ErrorCode::DuplicateKeyTime,
+                        i,
+                        format!("two keys share the layer time {}; merge them before writing", pair[0].0),
+                    ));
                 }
             }
             Ok(())
@@ -515,7 +596,7 @@ fn validate_op(frame_rate: FrameRate, frames: i64, prop: &Property, op: &PlanOp,
 /// session's edit boundary does): no partial write is ever published.
 pub fn apply(project: &mut Project, target: &PlanTarget, ops: &[PlanOp]) -> Result<ApplyReport, PlanError> {
     validate(project, target, ops)?;
-    let frames = frame_count(project.comp(target.comp).ok_or_else(|| PlanTarget::invalid(0, "composition vanished"))?);
+    let frames = frame_count(project.comp(target.comp).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, 0, "composition vanished"))?);
     let mut report = ApplyReport { operations: ops.len(), ..Default::default() };
     for (i, op) in ops.iter().enumerate() {
         match op {
@@ -524,14 +605,15 @@ pub fn apply(project: &mut Project, target: &PlanTarget, ops: &[PlanOp]) -> Resu
                     // Multiplying by one changes nothing; the transaction then reports NoOp.
                     continue;
                 }
-                let frame_rate = project.comp(target.comp).map(|c| c.frame_rate).ok_or_else(|| PlanTarget::invalid(i, "composition vanished"))?;
+                let frame_rate =
+                    project.comp(target.comp).map(|c| c.frame_rate).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "composition vanished"))?;
                 let start = frame_rate.tick_of(*start_frame);
                 let end = frame_rate.tick_of(*end_frame);
-                let comp = project.comp_mut(target.comp).ok_or_else(|| PlanTarget::invalid(i, "composition vanished"))?;
-                let layer = comp.layer_mut(target.layer).ok_or_else(|| PlanTarget::invalid(i, "layer vanished"))?;
-                let prop = layer.props.find_mut(target.property).ok_or_else(|| PlanTarget::invalid(i, "property vanished"))?;
+                let comp = project.comp_mut(target.comp).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "composition vanished"))?;
+                let layer = comp.layer_mut(target.layer).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "layer vanished"))?;
+                let prop = layer.props.find_mut(target.property).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "property vanished"))?;
                 let _ = frames;
-                if let Some(existing) = prop.modifiers.iter().position(|m| m.start == start && m.end == end && m.channels == *channels) {
+                if let Some(existing) = prop.modifiers.iter().position(|m| m.start == start && m.end == end && m.channels == channels.0) {
                     if prop.modifiers[existing].factor == *factor {
                         // An identical modifier is already in effect: the request is a no-op,
                         // not a second multiplication (a repeated preview/apply must never
@@ -543,25 +625,30 @@ pub fn apply(project: &mut Project, target: &PlanTarget, ops: &[PlanOp]) -> Resu
                     // apply can never diverge from validate, and `overwrite` replaces it.
                     if !*overwrite {
                         return Err(PlanTarget::invalid(
+                            ErrorCode::NotWritable,
                             i,
-                            format!("a different modifier already multiplies this exact range on channels {channels:#06b}; pass overwrite: true to replace it"),
+                            format!(
+                                "a different modifier already multiplies this exact range on channels {:#06b}; pass overwrite: true to replace it",
+                                channels.0
+                            ),
                         ));
                     }
                     prop.modifiers.remove(existing);
                 }
-                prop.modifiers.push(IntervalModifier { start, end, channels: *channels, factor: *factor });
+                prop.modifiers.push(IntervalModifier { start, end, channels: channels.0, factor: *factor });
                 report.modifiers_added += 1;
                 report.changed_operations += 1;
             }
             PlanOp::WriteKeys { keys, overwrite } => {
-                let comp = project.comp_mut(target.comp).ok_or_else(|| PlanTarget::invalid(i, "composition vanished"))?;
-                let layer = comp.layer_mut(target.layer).ok_or_else(|| PlanTarget::invalid(i, "layer vanished"))?;
-                let prop = layer.props.find_mut(target.property).ok_or_else(|| PlanTarget::invalid(i, "property vanished"))?;
+                let comp = project.comp_mut(target.comp).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "composition vanished"))?;
+                let layer = comp.layer_mut(target.layer).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "layer vanished"))?;
+                let prop = layer.props.find_mut(target.property).ok_or_else(|| PlanTarget::invalid(ErrorCode::UnknownTarget, i, "property vanished"))?;
                 // Enforce the overwrite policy here too, so apply can never diverge from
                 // validate: a key the property already carries at the same layer time is only
                 // replaced when the operation says `overwrite`.
                 if !*overwrite && let Some(k) = keys.iter().find(|k| prop.keys.iter().any(|f| f.time == k.time)) {
                     return Err(PlanTarget::invalid(
+                        ErrorCode::DuplicateKeyTime,
                         i,
                         format!("the property already has a key at layer time {}; pass overwrite: true to replace it", k.time.0),
                     ));
@@ -572,8 +659,9 @@ pub fn apply(project: &mut Project, target: &PlanTarget, ops: &[PlanOp]) -> Resu
                 // Validate every value against the property before writing any key.
                 let mut typed = Vec::with_capacity(keys.len());
                 for (k, key) in keys.iter().enumerate() {
-                    let value =
-                        base.coerce_json(&key.value).ok_or_else(|| PlanTarget::invalid(i, format!("key {}: value does not fit the property", k + 1)))?;
+                    let value = base
+                        .coerce_json(&key.value)
+                        .ok_or_else(|| PlanTarget::invalid(ErrorCode::InvalidValue, i, format!("key {}: value does not fit the property", k + 1)))?;
                     typed.push((key, value));
                 }
                 // Sort by time; duplicates were refused by validation. A key the property
@@ -655,7 +743,7 @@ mod tests {
     #[test]
     fn multiply_pushes_one_modifier_and_is_idempotent() {
         let (mut p, target) = project_with_scale();
-        let op = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: 0b0011, factor: 1.2, overwrite: false };
+        let op = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.2, overwrite: false };
         let report = apply(&mut p, &target, std::slice::from_ref(&op)).expect("apply");
         assert_eq!(report.modifiers_added, 1);
         let prop = p.comp(target.comp).and_then(|c| c.layer(target.layer)).and_then(|l| l.props.find(target.property)).expect("prop");
@@ -671,7 +759,7 @@ mod tests {
     #[test]
     fn multiply_by_one_changes_nothing() {
         let (mut p, target) = project_with_scale();
-        let op = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: 0b0011, factor: 1.0, overwrite: false };
+        let op = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.0, overwrite: false };
         let report = apply(&mut p, &target, &[op]).expect("apply");
         assert!(!report.changed());
         assert_eq!(p.comp(target.comp).and_then(|c| c.layer(target.layer)).and_then(|l| l.props.find(target.property)).expect("prop").modifiers.len(), 0);
@@ -680,7 +768,7 @@ mod tests {
     #[test]
     fn range_past_the_comp_is_refused() {
         let (mut p, target) = project_with_scale();
-        let op = PlanOp::Multiply { start_frame: 220, end_frame: 260, channels: 0b0011, factor: 1.2, overwrite: false };
+        let op = PlanOp::Multiply { start_frame: 220, end_frame: 260, channels: ChannelMask::XY, factor: 1.2, overwrite: false };
         let err = apply(&mut p, &target, &[op]).expect_err("refused");
         assert!(err.message.contains("past the composition"), "{err}");
     }
@@ -713,7 +801,7 @@ mod tests {
     #[test]
     fn wrong_component_channels_are_refused() {
         let (mut p, target) = project_with_scale();
-        let op = PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 0b1000, factor: 1.2, overwrite: false };
+        let op = PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: ChannelMask::W, factor: 1.2, overwrite: false };
         let err = apply(&mut p, &target, &[op]).expect_err("refused");
         assert!(err.message.contains("component"), "{err}");
     }
@@ -747,13 +835,13 @@ mod tests {
     #[test]
     fn a_different_modifier_on_the_same_range_is_refused_unless_overwrite() {
         let (mut p, target) = project_with_scale();
-        let first = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: 0b0011, factor: 1.2, overwrite: false };
+        let first = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.2, overwrite: false };
         apply(&mut p, &target, std::slice::from_ref(&first)).expect("first multiply");
-        let second = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: 0b0011, factor: 1.5, overwrite: false };
+        let second = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.5, overwrite: false };
         assert!(validate(&p, &target, std::slice::from_ref(&second)).is_err(), "validate refuses what apply refuses");
         let err = apply(&mut p, &target, &[second]).expect_err("refused");
         assert!(err.message.contains("overwrite"), "{err}");
-        let replaced = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: 0b0011, factor: 1.5, overwrite: true };
+        let replaced = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.5, overwrite: true };
         apply(&mut p, &target, &[replaced]).expect("overwrite");
         let prop = p.comp(target.comp).and_then(|c| c.layer(target.layer)).and_then(|l| l.props.find(target.property)).expect("prop");
         assert_eq!(prop.modifiers.len(), 1, "the modifier was replaced, not stacked");
@@ -767,7 +855,7 @@ mod tests {
         let cid = target.comp;
         let lid = target.layer;
         p.comp_mut(cid).expect("comp").layer_mut(lid).expect("layer").switches.locked = true;
-        let op = PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 0b0011, factor: 1.2, overwrite: false };
+        let op = PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: ChannelMask::XY, factor: 1.2, overwrite: false };
         let err = apply(&mut p, &target, &[op]).expect_err("refused");
         assert!(err.message.contains("locked"), "{err}");
     }
@@ -778,7 +866,7 @@ mod tests {
     #[test]
     fn still_applies_tracks_undo_of_multiplies_and_overwrites() {
         let (mut p, target) = project_with_scale();
-        let mul = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: 0b0011, factor: 1.2, overwrite: false };
+        let mul = PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.2, overwrite: false };
         apply(&mut p, &target, std::slice::from_ref(&mul)).expect("multiply");
         assert!(still_applies(&p, &target, std::slice::from_ref(&mul)), "the modifier is in the project");
         // Undo the multiply by removing it (the session's undo restores the earlier project).
@@ -913,7 +1001,7 @@ mod tests {
         assert_eq!(prop_of(&p, target).keys[0].value, effectcraft_keyframe::Value::Vec3([110.0, 110.0, 100.0]));
 
         // Modifiers: two different factors on the same range and channels, neither overwriting.
-        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 3, factor, overwrite };
+        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: ChannelMask(3), factor, overwrite };
         let clash = [mul(1.2, false), mul(1.5, false)];
         assert!(validate(&p, &target, &clash).is_err(), "validate refuses the in-plan modifier clash");
         assert!(apply(&mut p, &target, &clash).is_err(), "apply refuses the in-plan modifier clash");
@@ -951,7 +1039,7 @@ mod tests {
         };
         let pos_target = PlanTarget { comp: target.comp, layer: target.layer, property: uid_of(&p, "position") };
         // The combined property is refused by both entry points, for both operations.
-        let mul = PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 0b0011, factor: 1.2, overwrite: false };
+        let mul = PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: ChannelMask::XY, factor: 1.2, overwrite: false };
         let write = PlanOp::WriteKeys {
             keys: vec![PlanKey { time: Tick(10), value: serde_json::json!([10.0, 20.0, 0.0]), in_interp: None, out_interp: None, label: 0 }],
             overwrite: false,
@@ -983,7 +1071,7 @@ mod tests {
     #[test]
     fn in_plan_overwrite_replaces_the_shadowed_factor() {
         let (mut p, target) = project_with_scale();
-        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 3, factor, overwrite };
+        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: ChannelMask(3), factor, overwrite };
         let plan = [mul(1.2, false), mul(1.5, true), mul(1.5, false)];
         validate(&p, &target, &plan).expect("the identical trailing multiply is not a conflict");
         let report = apply(&mut p, &target, &plan).expect("apply accepts what validate accepts");
@@ -999,7 +1087,7 @@ mod tests {
     #[test]
     fn stored_modifier_is_replaced_in_the_shadow_by_an_overwrite() {
         let (mut p, target) = project_with_scale();
-        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 3, factor, overwrite };
+        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: ChannelMask(3), factor, overwrite };
         apply(&mut p, &target, std::slice::from_ref(&mul(1.2, false))).expect("seed modifier");
         let plan = [mul(1.5, true), mul(1.5, false)];
         validate(&p, &target, &plan).expect("validate sees the overwrite, not the stale stored factor");
@@ -1045,5 +1133,37 @@ mod tests {
         assert_eq!(key.label, 6, "an omitted label keeps the replaced key's");
         assert_eq!(key.in_interp, Interp::Hold);
         assert_eq!(key.out_interp, Interp::Hold);
+    }
+
+    /// The typed contract operations convert one-to-one into the native operations (D01-03): the
+    /// same intent arrives through the typed SDK and through the JSON command layer, and both run
+    /// the same code.
+    #[test]
+    fn contract_operations_convert_one_to_one() {
+        use effectcraft_contracts::ops::{KeyInterp, KeyWrite, Operation};
+        use effectcraft_contracts::time::{CompFrameRange, LayerTick};
+        let range = CompFrameRange::new(120, 180).expect("range");
+        let op: PlanOp = Operation::Multiply { range, channels: ChannelMask::XY, factor: 1.2, overwrite: true }.into();
+        assert_eq!(op, PlanOp::Multiply { start_frame: 120, end_frame: 180, channels: ChannelMask::XY, factor: 1.2, overwrite: true });
+        let key = KeyWrite {
+            time: LayerTick(Tick(508_032_000_000)),
+            value: effectcraft_keyframe::Value::Vec3([100.0, 100.0, 100.0]),
+            in_interp: Some(KeyInterp::Hold),
+            out_interp: None,
+            label: 2,
+        };
+        let op: PlanOp = Operation::WriteKeys { keys: vec![key], overwrite: false }.into();
+        match op {
+            PlanOp::WriteKeys { keys, overwrite } => {
+                assert!(!overwrite);
+                assert_eq!(keys.len(), 1);
+                assert_eq!(keys[0].time, Tick(508_032_000_000));
+                assert_eq!(keys[0].value, serde_json::json!([100.0, 100.0, 100.0]));
+                assert_eq!(keys[0].in_interp, Some(Interp::Hold), "the contract interpolation maps onto the engine's");
+                assert_eq!(keys[0].out_interp, None);
+                assert_eq!(keys[0].label, 2);
+            }
+            other => panic!("expected WriteKeys, got {other:?}"),
+        }
     }
 }

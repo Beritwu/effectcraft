@@ -58,12 +58,24 @@ impl Session {
     /// itself): outside the write roots when the session is confined, or one of the files the
     /// project reads — a footage file, a proxy, the project file itself ([`Session::refuse_export`],
     /// which also applies the scripting write setting). Both refusals hold in an unconfined
-    /// session for the files the project reads. `Ok` with the path when it may be written.
+    /// session for the files the project reads. `Ok` with the path when it may be written; under
+    /// confinement the resolved real path (symbolic links followed), and the source guard is
+    /// checked against it too, so a link inside a write root that leads to a file the project
+    /// reads is refused through the file it lands on, not only through the spelled path.
     pub fn check_write_path(&self, path: &str) -> Result<PathBuf> {
-        if let Some(confinement) = &self.confinement {
-            confinement.check(path, Access::Write)?;
+        match &self.confinement {
+            Some(confinement) => {
+                let resolved = confinement.check(path, Access::Write)?;
+                self.refuse_export(path)?;
+                if resolved.as_os_str() != std::ffi::OsStr::new(path) {
+                    self.refuse_export(&resolved.to_string_lossy())?;
+                }
+                Ok(resolved)
+            }
+            None => {
+                self.refuse_export(path)?;
+                Ok(PathBuf::from(path))
+            }
         }
-        self.refuse_export(path)?;
-        Ok(PathBuf::from(path))
     }
 }

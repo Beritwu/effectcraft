@@ -59,8 +59,11 @@ pub enum ErrorCode {
 pub struct SdkError {
     pub code: ErrorCode,
     pub message: String,
+    /// The target the refusal names, boxed: a target carries an instance path, and the error is
+    /// returned by value on every SDK path (serde treats `Box` transparently — the wire form is
+    /// unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<Target>,
+    pub target: Option<Box<Target>>,
     /// Index of the failing operation in the plan, when one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<usize>,
@@ -80,7 +83,7 @@ impl SdkError {
         Self { code, message: message.into(), target: None, operation: None, nothing_published: true, current: None, next: None }
     }
     pub fn at_target(mut self, target: &Target) -> Self {
-        self.target = Some(target.clone());
+        self.target = Some(Box::new(target.clone()));
         self
     }
     pub fn at_operation(mut self, operation: usize) -> Self {

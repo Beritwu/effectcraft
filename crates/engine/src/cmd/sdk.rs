@@ -13,7 +13,13 @@
 //! revision — even after an undo, a retry never re-applies and never redoes; the same number
 //! with a different plan is refused; a new number checks the baseline revision and the project
 //! state. Without `request` the plan commits directly (the old behaviour).
+//!
+//! This JSON command and the typed in-process SDK ([`crate::sdk`]) share the plan engine
+//! ([`crate::plan`]), the receipt store and the intent fingerprint, so the same request number
+//! dedups across both surfaces; the typed SDK reports the refusals with the contract's typed
+//! [`effectcraft_contracts::error::ErrorCode`]s that [`plan::PlanError`] now carries.
 
+use effectcraft_contracts::ids::RequestId;
 use serde_json::{Value, json};
 
 use super::{CommandSpec, always, bad};
@@ -32,7 +38,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     let before = s.revision;
 
     if let Some(request) = request.as_deref() {
-        if let Some(stored) = s.sdk_receipts.get(request) {
+        if let Some(stored) = s.sdk_receipts.get(&RequestId::new(request)) {
             if stored.receipt.fingerprint != plan::fingerprint(&target, &ops) {
                 return Err(bad("sdk.edit", format!("request `{request}` was already committed with a different plan; use a new request number")));
             }
@@ -66,7 +72,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(request) = &request {
         let mut receipt = plan::Receipt::new(request, changed, before, s.revision, &report);
         receipt.fingerprint = plan::fingerprint(&target, &ops);
-        s.sdk_receipts.insert(request.clone(), Stored { receipt });
+        s.sdk_receipts.insert(RequestId::new(request.clone()), Stored { receipt });
     }
     Ok(json!({
         "request": request,
