@@ -72,6 +72,8 @@ effectcraft-plugin = { path = "crates/plugin" }
 effectcraft-helper-host = { path = "crates/helper-host" }
 # Shared typed contracts (D00-02): the engine's typed SDK (D01) builds on it; adapters and the viewer reuse it.
 effectcraft-contracts = { path = "crates/contracts" }
+# Portable skill registry baseline (D05-01): nothing in the default app chain depends on it yet.
+effectcraft-harness = { path = "crates/harness" }
 
 # foundation
 thiserror = "2"
