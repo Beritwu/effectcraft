@@ -1,9 +1,22 @@
 # effectcraft-harness
 
-Portable skill assets for the video-domain harness: the local `SKILL.md` format and domain
-metadata, and the registry that holds them. Implements node [D05-01](../docs/development/D05-harness/README.md#d05-01)
-of the [harness framework](../docs/video-harness-skills.zh-CN.md) §3 (H0); retrieval, execution and
-any production skill library are deferred (D05-02+, framework §6).
+The video-domain harness library: the local `SKILL.md` format and domain metadata, the registry and
+the local Git/FS skill index with progressive loading, dependency resolution and version locking
+([D05-01](../docs/development/D05-harness/README.md#d05-01),
+[D05-02](../docs/development/D05-harness/README.md#d05-02)), traceable evidence over a read-only
+`Session` borrow ([D05-03](../docs/development/D05-harness/README.md#d05-03)), and reviewable typed
+`EditPlan` generation with controlled execution and task records
+([D05-04](../docs/development/D05-harness/README.md#d05-04)) — nodes H0–H2 of the
+[harness framework](../docs/video-harness-skills.zh-CN.md) §3–§5. Review/repair/restart recovery
+(D05-05) and any production skill library (framework §6) are deferred. The crate sits at layer L5
+(`docs/architecture.md` §1) and stays independent of `crates/automation` and the CLI: zero UI, zero
+MCP and zero CLI dependencies; it talks to the typed in-process SDK (`effectcraft_engine::Session::sdk`).
+
+Modules: `digest` (a dependency-free SHA-256 for real content digests), `semver` (version ranges
+for dependency constraints), `index` (the local Git/FS index: summaries with bodies unloaded, Git
+provenance, pinned `git_rev:path` reads), `resolve` (two-stage retrieval, dependency resolution and
+the `SkillLockfile`), `evidence` + `sheet` (read-only evidence sampling and the labeled
+contact sheet), `plan` (typed plan compilation, controlled execution, `TaskRecord`).
 
 ## The SKILL.md format
 
@@ -15,18 +28,23 @@ adapters outside this crate:
 |---|---|
 | `schema` | Format version (currently `1`). |
 | `namespace`, `id` | Reverse-DNS namespace and stable ID; with the source they key the registry. |
-| `version` | Skill version; execution pins version and digest (locking is D05-02). |
+| `version` | Skill version; execution pins version and digest (the lockfile, `resolve`). |
 | `summary` | One-line summary returned before any body text loads. |
 | `kind` | `tool_guide` (compatibility usage guidance) or `production_technique`. The two stay separate. |
-| `status` | `candidate` (default) / `verified` / `retired`. A skill never promotes itself. |
+| `status` | `candidate` (default) / `verified` / `retired`. A skill never promotes itself. A retired skill is refused for new selection; a historical lockfile pin still loads it. |
 | `source` | URI of where the skill came from. Part of the registry key: same name from two sources never overwrites. |
 | `license` | SPDX identifier of the skill's own licence. Required and non-empty; unknown licences are refused. |
 | `applicability` | When the skill applies. |
 | `missing_input_handling` | What to do when required inputs are missing. |
-| `intent`, `outputs`, `acceptance` | What it does, what it produces, how acceptance is checked. |
+| `intent`, `outputs`, `acceptance` | What it does, what it produces, how acceptance is checked. `outputs` doubles as the plan gate: a compiled plan may only exercise a declared output (D05-04). |
 | `repair` | Optional local-repair guidance. |
-| `required_capabilities` | Declared capability requirements. **Recorded, never granted**: the shared Runtime alone authorises execution, and a permission sentence inside documentation must not widen runtime authority. |
-| `dependencies` | Explicit skill dependencies (range/cycle checking arrives with D05-02). |
+| `required_capabilities` | Declared capability requirements. **Recorded, never granted**: resolution only *checks* them against the runtime's `CapabilityTable` (read-only), and a permission sentence inside documentation must not widen runtime authority. |
+| `dependencies` | Explicit skill dependencies; ranges (`^`, `~`, `>=`, `<=`, `>`, `<`, `=`, `*`, comma-AND) and cycles are checked at resolution (D05-02). |
+| `sdk_version` | The SDK version constraint the skill was written against (e.g. `">=0.1,<2.0"`); an incompatible runtime refuses the skill. Absent means "no constraint". |
+| `host_extensions` | Host extensions in use. A bare entry is **required**: a host without it refuses. A `?`-prefixed entry is **optional**: a host without it records an explicit, non-silent degradation notice in the lockfile. |
+| `inputs` | Named inputs the skill consumes; resolution requires each to be provided by the task or produced by a locked skill's `outputs`. |
+| `preconditions` | Preconditions the runtime must confirm before the skill may be locked. |
+| `media_conditions` | Media conditions the skill applies to; retrieval filters out skills the current media does not meet, recording the reason. |
 
 Unknown metadata fields are refused, so host-specific keys cannot leak into the portable metadata.
 The existing tool guide (`.opencode/skills/effectcraft/SKILL.md`, the MCP/CLI usage guide) keeps its

@@ -2731,8 +2731,18 @@ dependencies = [
 name = "effectcraft-harness"
 version = "0.26.0"
 dependencies = [
+ "effectcraft-contracts",
+ "effectcraft-effects",
+ "effectcraft-engine",
+ "effectcraft-host",
+ "effectcraft-keyframe",
+ "effectcraft-project",
+ "effectcraft-render",
+ "effectcraft-time",
+ "image",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

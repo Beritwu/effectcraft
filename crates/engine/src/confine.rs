@@ -267,6 +267,23 @@ impl Confinement {
         if p.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err(denied("`..` is not allowed"));
         }
+        // A write may create the file the path names, and every symlink on the way decides where
+        // it lands: `resolve` folds a path's missing tail onto its canonicalized ancestor without
+        // following the tail's links, so a dangling link — the final component, or one inside the
+        // missing tail — would carry the created file wherever the link points. A link that
+        // can't be resolved inside the roots counts as outside, exactly as a render folder's
+        // unresolved links do (`check_render_folder`).
+        if access == Access::Write {
+            let mut probe = PathBuf::new();
+            for comp in p.components() {
+                probe.push(comp.as_os_str());
+                if probe.is_symlink() && !probe.canonicalize().is_ok_and(|real| self.roots(access).any(|r| real.starts_with(r))) {
+                    return Err(denied(
+                        "a symbolic link on the write path can't be resolved inside the automation roots, and a write would create its target wherever the link points",
+                    ));
+                }
+            }
+        }
         let real = resolve(p).ok_or_else(|| denied("it can't be resolved"))?;
         if self.roots(access).any(|r| real.starts_with(r)) { Ok(real) } else { Err(denied("it is outside the automation roots")) }
     }
@@ -1085,6 +1102,37 @@ mod tests {
         std::fs::remove_file(write.join("shot_002")).unwrap();
         std::os::unix::fs::symlink(&outside, write.join("shot_notes")).unwrap();
         assert!(c.check_command("renderQueue.add", &add).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A write through a dangling symbolic link inside the write root is refused: the write would
+    /// create the link's target wherever it points, outside the roots (`Confinement::check`,
+    /// `Access::Write`). Links that resolve inside the roots stay allowed.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_through_a_dangling_link_is_refused() {
+        let base = std::env::temp_dir().join(format!("ec-confine-dangle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (write, outside) = (base.join("out"), base.join("elsewhere"));
+        std::fs::create_dir_all(&write).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let c = Confinement::new(&[], std::slice::from_ref(&write)).unwrap();
+        // The final component is a dangling link: the write would create `victim.json` outside.
+        std::os::unix::fs::symlink(outside.join("victim.json"), write.join("record.json")).unwrap();
+        let link = write.join("record.json");
+        let e = c.check(&link.to_string_lossy(), Access::Write).unwrap_err().to_string();
+        assert!(e.contains("record.json"), "{e}");
+        // A dangling link in the middle of the path is the same: the created file lands outside.
+        std::os::unix::fs::symlink(outside.join("gone"), write.join("dirlink")).unwrap();
+        let through = write.join("dirlink/f.json");
+        assert!(c.check(&through.to_string_lossy(), Access::Write).is_err());
+        // What stays allowed: a plain new file, and a link to an existing file inside the root.
+        let fresh = write.join("fresh.json");
+        assert!(c.check(&fresh.to_string_lossy(), Access::Write).is_ok());
+        std::fs::write(write.join("kept.json"), b"x").unwrap();
+        std::os::unix::fs::symlink(write.join("kept.json"), write.join("alias.json")).unwrap();
+        let alias = write.join("alias.json");
+        assert!(c.check(&alias.to_string_lossy(), Access::Write).is_ok());
         let _ = std::fs::remove_dir_all(&base);
     }
 }
