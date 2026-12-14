@@ -1,0 +1,21 @@
+[package]
+name = "effectcraft-filmcraft"
+description = "Optional FilmCraft editing baseline (D00-03): confined on-demand FilmCraft worker protocol (typed sub-plans, capability probe, authorized-root confinement) and the sample generator that resolves the A/B/C roles of docs/filmcraft-cases.v1.json to a generated test project's actual IDs. Native only; not in the default app dependency chain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Native only: the crate is empty on wasm32, so every dependency is native-targeted
+# (keeps `cargo check --target wasm32-unknown-unknown` free of unused-dependency warnings).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+effectcraft-time = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tempfile = { workspace = true }
