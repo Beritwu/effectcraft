@@ -156,11 +156,11 @@ impl EffectHost for FxHost<'_, '_, '_> {
     fn param_is_static(&self, effect_index: usize, id: &str) -> bool {
         let Some(p) = effect_param(self.layer, effect_index, id) else { return false };
         let Some(o) = self.ctx.property_overrides.iter().rev().find(|o| o.layer == self.layer.id && o.prop == p.uid) else {
-            return p.keys.is_empty() && !p.has_expression();
+            return p.keys.is_empty() && !p.has_expression() && !p.has_modifiers();
         };
         // A whole-value override replaces the target property's keys. A Font override leaves them
         // in place, so those keys still make the value vary over time.
-        o.keys.is_empty() && !p.has_expression() && (!o.font || p.keys.is_empty())
+        o.keys.is_empty() && !p.has_expression() && !p.has_modifiers() && (!o.font || p.keys.is_empty())
     }
 
     fn comp_scene(&self) -> Option<effectcraft_effects::CompScene> {

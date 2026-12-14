@@ -545,10 +545,11 @@ impl CryptoProbe {
     }
 }
 
-/// Whether a property in `g` other than `skip` changes over time (keyframes or an expression).
+/// Whether a property in `g` other than `skip` changes over time (keyframes, an expression or
+/// interval modifiers).
 pub(crate) fn moves(g: &PropGroup, skip: Option<Uid>) -> bool {
     g.children.iter().any(|c| match c {
-        effectcraft_project::Node::Prop(p) => Some(p.uid) != skip && (p.is_animated() || p.has_expression()),
+        effectcraft_project::Node::Prop(p) => Some(p.uid) != skip && (p.is_animated() || p.has_expression() || p.has_modifiers()),
         effectcraft_project::Node::Group(g) => moves(g, skip),
     })
 }

@@ -651,8 +651,22 @@ impl Text {
         // Expressions read the name (`thisProperty.name`) and seed `random`/`wiggle` with the
         // uid: the uid is written for a property with an expression. UI hints and the 2D/3D-only
         // and hold-only flags say where and how it can be edited, not what it evaluates to.
-        let Property { uid, match_id, name, value, keys, expr, ui: _, spatial, hold_only: _, three_d_only: _, two_d_only: _, shown_dims: _, static_only: _ } =
-            pr;
+        let Property {
+            uid,
+            match_id,
+            name,
+            value,
+            keys,
+            modifiers,
+            expr,
+            ui: _,
+            spatial,
+            hold_only: _,
+            three_d_only: _,
+            two_d_only: _,
+            shown_dims: _,
+            static_only: _,
+        } = pr;
         self.str("prop", match_id);
         self.str("name", name);
         if expr.is_some() {
@@ -662,6 +676,14 @@ impl Text {
         self.field("spatial", spatial);
         for k in keys {
             self.keyframe(k);
+        }
+        // Interval modifiers change what the property evaluates to inside their comp-time range.
+        for m in modifiers {
+            self.word("modifier");
+            self.tick("start", m.start);
+            self.tick("end", m.end);
+            self.field("channels", m.channels);
+            self.field("factor", m.factor);
         }
         self.opt("expr", expr.as_ref(), |t, e| {
             let Expression { text, enabled } = e;

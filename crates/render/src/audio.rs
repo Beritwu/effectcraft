@@ -130,7 +130,7 @@ fn param_step(rate: u32) -> i64 {
 /// Does any property of the group change over time?
 fn animated(g: &effectcraft_project::PropGroup) -> bool {
     g.children.iter().any(|c| match c {
-        Node::Prop(p) => p.is_animated() || p.has_expression(),
+        Node::Prop(p) => p.is_animated() || p.has_expression() || p.has_modifiers(),
         Node::Group(sub) => animated(sub),
     })
 }
@@ -337,7 +337,7 @@ impl MixEnv<'_> {
         let Some(pr) = l.props.sub("audio").and_then(|g| g.get("levels")) else { return vec![[1.0, 1.0]; n] };
         let db = |i: i64| self.ctx(sample_tick(i, self.rate)).value(l, pr).as_vec2();
         let gain = |[a, b]: [f64; 2]| [db_to_gain(a), db_to_gain(b)];
-        if !pr.is_animated() && !pr.has_expression() {
+        if !pr.is_animated() && !pr.has_expression() && !pr.has_modifiers() {
             return vec![gain(db(i0)); n];
         }
         let step = param_step(self.rate);

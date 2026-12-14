@@ -779,7 +779,9 @@ fn hash_values(h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer, g: &PropGroup) {
     for c in &g.children {
         match c {
             Node::Prop(p) => {
-                if !p.keys.is_empty() || p.has_expression() {
+                // A static property with an interval modifier changes with the comp time too:
+                // hash its effective value as well as the keyed/expression ones.
+                if !p.keys.is_empty() || p.has_expression() || p.has_modifiers() {
                     p.uid.hash(h);
                     hash_debug(h, &ctx.value(layer, p));
                 }
@@ -862,7 +864,7 @@ fn mask_motion_blur(ctx: &EvalCtx, layer: &Layer, blur: bool) -> bool {
     use effectcraft_project::{GroupKind, MaskMotionBlur};
     fn animated(g: &PropGroup) -> bool {
         g.children.iter().any(|c| match c {
-            Node::Prop(p) => !p.keys.is_empty() || p.has_expression(),
+            Node::Prop(p) => !p.keys.is_empty() || p.has_expression() || p.has_modifiers(),
             Node::Group(sub) => animated(sub),
         })
     }

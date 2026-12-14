@@ -245,6 +245,8 @@ impl Session {
         self.roto_pending.clear();
         self.drop_tasks();
         self.script_ui.project_epoch = self.script_ui.project_epoch.wrapping_add(1);
+        // A receipt belongs to the project it was committed in; a new project answers nothing.
+        self.sdk_receipts.clear();
         p.fix_next_id();
         let lost = upgrade_effects(&mut p);
         // The instances of the new project have identities of their own: no caller holds one yet.

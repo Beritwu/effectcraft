@@ -19,6 +19,7 @@ mod home;
 mod interchange;
 pub mod menus;
 mod output_guard;
+pub mod plan;
 pub mod preview;
 pub mod project_reload;
 pub mod render_queue;
@@ -175,6 +176,11 @@ pub struct Session {
     pub events: Vec<Event>,
     /// Commands executed: (id, params).
     pub journal: Vec<(String, Value)>,
+    /// Committed SDK plan receipts by request number, for the current project only
+    /// (docs/native-sdk.zh-CN.md §4.1): the same request number with the same plan returns the
+    /// original receipt, a different plan under it is refused. Cleared on project replace so a
+    /// receipt can never answer for another project.
+    pub sdk_receipts: std::collections::BTreeMap<String, commands::sdk::Stored>,
     /// Processed-layer pixels reused across frames and edits (content-keyed, never stale).
     pub layer_cache: Arc<LayerCache>,
     /// Set when this project closes ([`Session::replace_project`]), then replaced by a fresh flag
@@ -408,6 +414,7 @@ impl Default for Session {
             roto_pending: vec![],
             events: vec![],
             journal: vec![],
+            sdk_receipts: Default::default(),
             layer_cache: Arc::new(LayerCache::default()),
             project_closed: Default::default(),
             crypto_probe: Default::default(),

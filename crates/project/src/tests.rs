@@ -766,3 +766,48 @@ fn properties_the_renderer_reads_elsewhen_keep_the_whole_span() {
     );
     assert_eq!(b.keyframe_spans(&a, true, false), None);
 }
+
+/// An interval modifier applies on top of the raw value inside its half-open comp-time range,
+/// scales only the selected channels and preserves signs, zeros and the hidden Z; it is saved
+/// with the property and older files (without the field) read as no modifiers.
+#[test]
+fn interval_modifiers_are_half_open_and_channel_selective() {
+    let fps = FrameRate::FPS_30;
+    let (start, end) = (fps.tick_of(120), fps.tick_of(180));
+    let mut p = crate::Property::new(1, "scale", "Scale", Value::Vec3([50.0, -25.0, 0.0]));
+    p.modifiers.push(crate::IntervalModifier { start, end, channels: crate::IntervalModifier::XY, factor: 1.2 });
+
+    // Half-open [120, 180): the first tick and one before the end change, the end tick and
+    // everything outside do not.
+    let inside = |tick: Tick| p.apply_modifiers(tick, p.value.clone());
+    assert_eq!(inside(start), Value::Vec3([60.0, -30.0, 0.0]));
+    assert_eq!(inside(end - Tick(1)), Value::Vec3([60.0, -30.0, 0.0]));
+    assert_eq!(inside(end), p.value);
+    assert_eq!(inside(start - Tick(1)), p.value);
+    // A zero channel stays zero (and keeps its sign where it has one).
+    assert_eq!(inside(start).components()[2], 0.0);
+
+    // Scalar values scale; non-numeric ones are untouched.
+    let mut s = crate::Property::new(2, "opacity", "Opacity", Value::Scalar(-50.0));
+    s.modifiers.push(crate::IntervalModifier { start, end, channels: crate::IntervalModifier::X, factor: 2.0 });
+    assert_eq!(s.apply_modifiers(start, s.value.clone()), Value::Scalar(-100.0));
+    let mut e = crate::Property::new(3, "mode", "Mode", Value::Enum(1));
+    e.modifiers.push(crate::IntervalModifier { start, end, channels: crate::IntervalModifier::ALL, factor: 2.0 });
+    assert_eq!(e.apply_modifiers(start, e.value.clone()), Value::Enum(1));
+
+    // Well-formed only: a non-empty finite range, a finite factor and at least one channel.
+    assert!(p.modifiers[0].is_valid());
+    assert!(!crate::IntervalModifier { start, end: start, channels: 1, factor: 2.0 }.is_valid());
+    assert!(!crate::IntervalModifier { start, end, channels: 1, factor: f64::INFINITY }.is_valid());
+    assert!(!crate::IntervalModifier { start, end, channels: 0, factor: 2.0 }.is_valid());
+
+    // Saved with the property; a file from before the field (its key removed) reads with none.
+    let json = serde_json::to_string(&p).expect("serialize");
+    assert!(json.contains("\"modifiers\""));
+    let back: crate::Property = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(back.modifiers.len(), 1);
+    let mut value: serde_json::Value = serde_json::from_str(&json).expect("json value");
+    value.as_object_mut().expect("object").remove("modifiers");
+    let old: crate::Property = serde_json::from_value(value).expect("old file");
+    assert!(old.modifiers.is_empty());
+}
