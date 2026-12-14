@@ -1,6 +1,6 @@
 # D00-01 基线与 D01-07 原生验收记录
 
-[开发总索引](README.md) · [D01 任务包](D01-native-sdk/README.md#d01-07) · [验收索引](../ACCEPTANCE.md)
+[开发总索引](../README.md) · [D01 任务包](README.md#d01-07) · [验收索引](../ACCEPTANCE.md)
 
 本记录留存 D00-01（可复现基线夹具）与 D01-07（S01–S06、A01 原生验收与 SDK 规模对照）在本机的实际观测输出。所有数字均为实测，未运行项如实注明（AGENTS.md Rule 15）。
 
