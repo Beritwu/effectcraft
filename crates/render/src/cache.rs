@@ -864,7 +864,7 @@ fn mask_motion_blur(ctx: &EvalCtx, layer: &Layer, blur: bool) -> bool {
     use effectcraft_project::{GroupKind, MaskMotionBlur};
     fn animated(g: &PropGroup) -> bool {
         g.children.iter().any(|c| match c {
-            Node::Prop(p) => !p.keys.is_empty() || p.has_expression(),
+            Node::Prop(p) => !p.keys.is_empty() || p.has_expression() || p.has_modifiers(),
             Node::Group(sub) => animated(sub),
         })
     }

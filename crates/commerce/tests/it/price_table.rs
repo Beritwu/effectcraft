@@ -75,17 +75,17 @@ fn cloud_resource_values_are_candidates_not_promises() {
 #[test]
 fn the_check_verifies_only_the_table_in_force() {
     let table = PriceTable::committed();
-    let in_force = table.check(table.version.as_u32());
+    let in_force = table.check(table.version.as_u32(), TierId::Basic);
     assert!(in_force.verified);
     assert!(matches!(in_force.price, Known::Committed(())));
 
-    let stale = table.check(table.version.as_u32() + 1);
+    let stale = table.check(table.version.as_u32() + 1, TierId::Basic);
     assert!(!stale.verified, "a version not in force does not verify");
     assert!(matches!(stale.entitlements, Known::None));
 
     let mut uncommitted = PriceTable::committed();
     uncommitted.plans[2].monthly = MonthlyPrice::uncommitted(Currency::Usd);
-    let check = uncommitted.check(uncommitted.version.as_u32());
+    let check = uncommitted.check(uncommitted.version.as_u32(), TierId::Basic);
     assert!(!check.verified, "an uncommitted table verifies nothing, even at its own version");
 }
 

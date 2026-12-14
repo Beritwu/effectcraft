@@ -659,10 +659,10 @@ impl PropGroup {
             _ => None,
         })
     }
-    /// Any property in this subtree animated (keys or expression).
+    /// Any property in this subtree animated (keys, expression or interval modifiers).
     pub fn any_animated(&self) -> bool {
         self.children.iter().any(|c| match c {
-            Node::Prop(p) => p.is_animated() || p.has_expression(),
+            Node::Prop(p) => p.is_animated() || p.has_expression() || p.has_modifiers(),
             Node::Group(g) => g.any_animated(),
         })
     }

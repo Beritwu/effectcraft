@@ -353,12 +353,27 @@ pub struct RegionRecord {
     pub kind: RecordKind,
     /// The issuing service's opaque id for the record (an order id, a grant id…).
     pub subject: String,
+    /// The plan the record grants or was bought under. An order or subscription names the tier
+    /// it purchased; the entitlement gate reads it from entitlement records.
+    pub tier: Option<crate::price::TierId>,
 }
 
 impl RegionRecord {
-    /// A record of `kind` and opaque `subject` issued under `binding`.
-    pub fn new(binding: &RegionBinding, kind: RecordKind, subject: impl Into<String>) -> RegionRecord {
-        RegionRecord { binding: binding.clone(), kind, subject: subject.into() }
+    /// A record of `kind` and opaque `subject` issued under `binding`, granting or bought under
+    /// `tier`.
+    pub fn new(binding: &RegionBinding, kind: RecordKind, subject: impl Into<String>, tier: crate::price::TierId) -> RegionRecord {
+        RegionRecord { binding: binding.clone(), kind, subject: subject.into(), tier: Some(tier) }
+    }
+
+    /// The plan this record names; `None` for a record that was issued without one, which the
+    /// gate refuses to check.
+    pub fn tier(&self) -> crate::price::TierId {
+        self.tier.unwrap_or(crate::price::TierId::Free)
+    }
+
+    /// Whether this record names a plan.
+    pub fn has_tier(&self) -> bool {
+        self.tier.is_some()
     }
 
     /// `Err(RegionMismatch)` when the record is not under `binding`.
@@ -375,13 +390,14 @@ impl RegionRecord {
 #[derive(Clone, Debug)]
 pub struct EntitlementGate {
     binding: RegionBinding,
+    mode: CommerceMode,
     table: crate::PriceTable,
 }
 
 impl EntitlementGate {
     /// A gate for `region`'s config with `table` in force.
     pub fn new(region: &RegionConfig, table: crate::PriceTable) -> EntitlementGate {
-        EntitlementGate { binding: RegionBinding { region: region.region, namespace: region.accounts.clone(), table: table.version }, table }
+        EntitlementGate { binding: RegionBinding { region: region.region, namespace: region.accounts.clone(), table: table.version }, mode: region.mode, table }
     }
 
     /// The binding records for this region carry.
@@ -389,11 +405,33 @@ impl EntitlementGate {
         &self.binding
     }
 
-    /// `Ok(check)` when `record` belongs to this region, namespace and table; otherwise the
-    /// isolation mismatch that stopped it, and never a check.
+    /// `Ok(check)` when `record` is an entitlement of this region, namespace and table;
+    /// otherwise the isolation mismatch that stopped it, and never a check. With commercial
+    /// services disabled the check comes back unverified: a disabled release grants nothing.
     pub fn check(&self, record: &RegionRecord) -> crate::Result<crate::EntitlementCheck> {
         record.checked_under(&self.binding)?;
-        Ok(self.table.check(record.binding.table.as_u32()))
+        if record.kind != RecordKind::Entitlement {
+            return Err(crate::CommerceError::Invalid(format!(
+                "a {} record is not an entitlement; the gate checks entitlements only",
+                match record.kind {
+                    RecordKind::Order => "order",
+                    RecordKind::Subscription => "subscription",
+                    RecordKind::Entitlement => "entitlement",
+                }
+            )));
+        }
+        let tier = record.tier.ok_or_else(|| crate::CommerceError::Invalid("an entitlement record must name the plan it grants".into()))?;
+        let mut check = self.table.check(record.binding.table.as_u32(), tier);
+        if !self.mode.is_enabled() {
+            check = crate::EntitlementCheck {
+                table: check.table,
+                tier,
+                price: crate::price::Known::None,
+                entitlements: crate::price::Known::None,
+                verified: false,
+            };
+        }
+        Ok(check)
     }
 }
 

@@ -68,6 +68,11 @@ effectcraft-plugin = { path = "crates/plugin" }
 effectcraft-helper-host = { path = "crates/helper-host" }
 # Optional FilmCraft editing baseline (D00-03): nothing in the default app chain depends on it.
 effectcraft-filmcraft = { path = "crates/filmcraft" }
+# Shared typed contracts (D00-02), the skill registry (D05-01) and the release configuration
+# (D06-01): nothing in the default app chain depends on them yet.
+effectcraft-contracts = { path = "crates/contracts" }
+effectcraft-harness = { path = "crates/harness" }
+effectcraft-commerce = { path = "crates/commerce" }
 
 # foundation
 thiserror = "2"

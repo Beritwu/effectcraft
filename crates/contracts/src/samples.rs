@@ -88,7 +88,9 @@ pub struct MultiplySample {
 
 /// A04, independent composition.
 pub fn a04_multiply() -> MultiplySample {
-    let range = CompFrameRange { start: CompFrame(120), end: CompFrame(180) };
+    // 120 < 180 and both are non-negative, so `new` cannot fail; the unreachable branch still
+    // exists without `expect` (the crate denies it outside tests) and yields the default range.
+    let range = CompFrameRange::new(120, 180).unwrap_or_default();
     MultiplySample {
         id: "A04-independent",
         target: Target::new(HALO_IDS.comp, HALO_IDS.right_halo, HALO_IDS.right_halo_scale),
@@ -144,12 +146,14 @@ pub fn t04_multiply() -> FilmcraftMultiplySample {
 
 /// The 60-key benchmark group (docs/native-sdk.zh-CN.md#sdk-benchmark): time
 /// `(60 + i) × 8_467_200_000` layer ticks and XYZ percent `(101 + i % 7, 102 + i % 5, 100)`.
+/// A `count` whose last tick would leave the tick range yields fewer keys than asked for; the
+/// benchmark sizes stay far below it.
 pub fn benchmark_keys(count: usize) -> Vec<KeyWrite> {
     (0..count)
-        .map(|i| {
-            let t = Tick((60 + i as i64) * 8_467_200_000);
+        .filter_map(|i| {
+            let t = (60 + i as i64).checked_mul(8_467_200_000).filter(|t| (Tick::MIN.0..=Tick::MAX.0).contains(t)).map(Tick)?;
             let v = Value::Vec3([(101 + i % 7) as f64, (102 + i % 5) as f64, 100.0]);
-            KeyWrite::linear(t, v)
+            Some(KeyWrite::linear(t, v))
         })
         .collect()
 }

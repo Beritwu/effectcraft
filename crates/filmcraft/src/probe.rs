@@ -39,13 +39,18 @@ pub struct Capabilities {
 
 impl Capabilities {
     /// Check the worker's identity against what the coordinator pinned. A mismatch is a
-    /// refusal, never a silent downgrade.
+    /// refusal, never a silent downgrade: a worker that does not implement an operation the
+    /// coordinator expects to send is refused here, not failed at the first sub-plan.
     pub fn check_against(&self, expected: &Expected) -> std::result::Result<(), Refusal> {
         if self.protocol != expected.protocol {
             return Err(Refusal::ProtocolMismatch { expected: expected.protocol, actual: self.protocol });
         }
         if self.filmcraft_revision != expected.filmcraft_revision {
             return Err(Refusal::RevisionMismatch { expected: expected.filmcraft_revision.to_owned(), actual: self.filmcraft_revision.clone() });
+        }
+        let missing = self.missing(expected.capabilities);
+        if !missing.is_empty() {
+            return Err(Refusal::UnsupportedSubPlan { op: missing.join(", ") });
         }
         Ok(())
     }
@@ -61,11 +66,13 @@ impl Capabilities {
 pub struct Expected {
     pub protocol: u32,
     pub filmcraft_revision: &'static str,
+    /// The sub-plan operations the coordinator may send; a worker missing any is refused.
+    pub capabilities: &'static [&'static str],
 }
 
 impl Expected {
     pub fn new(protocol: u32, filmcraft_revision: &'static str) -> Self {
-        Expected { protocol, filmcraft_revision }
+        Expected { protocol, filmcraft_revision, capabilities: EXPECTED_CAPABILITIES }
     }
 }
 

@@ -311,7 +311,7 @@ fn quick_set_anchor(s: &mut Session, p: &Value) -> Result<Value> {
     // renderer adds the path direction to Rotation).
     let changes = |l: &effectcraft_project::Layer| {
         let Some(tr) = l.transform() else { return false };
-        let moving = ["anchor", "scale", "rotation"].iter().any(|m| tr.get(m).is_some_and(|p| p.is_animated() || p.has_expression()));
+        let moving = ["anchor", "scale", "rotation"].iter().any(|m| tr.get(m).is_some_and(|p| p.is_animated() || p.has_expression() || p.has_modifiers()));
         let driven = ["position", "positionX", "positionY"].iter().any(|m| tr.get(m).is_some_and(|p| p.has_expression()));
         moving || driven || l.auto_orient == effectcraft_project::AutoOrient::AlongPath
     };

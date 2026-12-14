@@ -60,10 +60,27 @@ pub struct SourceTick(pub Tick);
 pub struct FcEffectTick(pub Tick);
 
 /// A half-open composition frame range `[start, end)`, as external requests use it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+///
+/// The fields are private: a range only ever comes from [`CompFrameRange::new`],
+/// [`CompFrameRange::single`] or a validated deserialize, so `len` and `inclusive_end` can never
+/// overflow on hostile input (a derived `Deserialize` on public fields would accept
+/// `start = i64::MIN, end = i64::MAX` and panic on the subtraction).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct CompFrameRange {
-    pub start: CompFrame,
-    pub end: CompFrame,
+    start: CompFrame,
+    end: CompFrame,
+}
+
+impl<'de> serde::Deserialize<'de> for CompFrameRange {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            start: i64,
+            end: i64,
+        }
+        let raw = Raw::deserialize(d)?;
+        Self::new(raw.start, raw.end).ok_or_else(|| serde::de::Error::custom("a frame range must satisfy 0 <= start < end"))
+    }
 }
 
 impl CompFrameRange {
@@ -81,6 +98,17 @@ impl CompFrameRange {
         Self::new(frame, frame.checked_add(1)?)
     }
 
+    /// The range's first frame.
+    pub fn start(self) -> CompFrame {
+        self.start
+    }
+    /// The range's first frame past its end.
+    pub fn end(self) -> CompFrame {
+        self.end
+    }
+
+    /// The number of frames in the range. Never overflows: a validated range has
+    /// `0 <= start < end <= i64::MAX`, so the difference fits.
     pub fn len(self) -> i64 {
         self.end.0 - self.start.0
     }
@@ -99,6 +127,7 @@ impl CompFrameRange {
     }
 
     /// The range including its last frame, for APIs like `PreviewPlan` whose end is inclusive.
+    /// Never underflows: a validated range has `end >= 1`.
     pub fn inclusive_end(self) -> CompFrame {
         CompFrame(self.end.0 - 1)
     }

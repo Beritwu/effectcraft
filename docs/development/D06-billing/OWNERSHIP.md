@@ -12,7 +12,7 @@
 - `docs/development/D06-billing/OWNERSHIP.md`（本文件）。
 
 两项均为 EffectCraft contributors 的原创工作（original work），无第三方代码、素材或文案混入，
-按仓库许可 [MIT OR Apache-2.0](../../LICENSE-MIT) 发布（根 `Cargo.toml` 的 `workspace.package.license`）。
+按仓库许可 [MIT OR Apache-2.0](../../../LICENSE-MIT) 发布（根 `Cargo.toml` 的 `workspace.package.license`）。
 测试夹具全部为占位数据（`"Entity A (placeholder)"`、`"merchant/overseas/test"` 等），不含真实商户、
 账号或凭据（AGENTS.md 规则 20）；crate 的 `description` 与本记录一并声明"无支付逻辑、无凭据"。
 
@@ -46,7 +46,7 @@ lock-patches / pdf-deps 门禁与 craft-contrib 的许可清单是仓库指定�
 
 - `docs/brand/` 下的 ArtCraft 名称、字标与图形（`artcraft-logo*`、`artcraft-mark*`）是 ArtCraft Team
   的商标，非开源，不适用 MIT OR Apache-2.0；使用条件在
-  [`docs/brand/LICENSE-brand.txt`](../../../brand/LICENSE-brand.txt)：只能在 EffectCraft 本身、其
+  [`docs/brand/LICENSE-brand.txt`](../../brand/LICENSE-brand.txt)：只能在 EffectCraft 本身、其
   文档和官方构建中原样使用。派生版或修改版**必须移除或替换这些标记**，且不得称其为 ArtCraft 产品。
   每个品牌文件有 `.attribution` 边车（license: `LicenseRef-ArtCraft-Trademark`），
   `ATTRIBUTION.md` 有对应行。

@@ -104,7 +104,9 @@ pub fn generate() -> Result<Value> {
             "reverse-2x" => reverse(case)?,
             "hold-filters" => hold(case),
             "mixed-rates" => mixed(case)?,
-            other => json!({"note": format!("unrecognised case `{other}`: passed through unresolved")}),
+            // A vector this generator does not know is an error, never a silently unresolved
+            // pass-through: the document claims every case resolved to real IDs.
+            other => return Err(VectorError::new(format!("case `{other}` has no resolver in this build"))),
         };
         cases.push(json!({"id": id, "project": project.document(), "resolved": resolved}));
     }

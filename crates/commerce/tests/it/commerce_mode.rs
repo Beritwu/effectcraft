@@ -50,12 +50,16 @@ fn a_mismatched_config_or_uncommitted_table_is_refused() {
 fn the_gate_of_a_disabled_release_grants_nothing_unverified() {
     let config = overseas(CommerceMode::Disabled);
     let gate = EntitlementGate::new(&config, PriceTable::committed());
-    let record = RegionRecord::new(gate.binding(), RecordKind::Entitlement, "grant-1");
+    let record = RegionRecord::new(gate.binding(), RecordKind::Entitlement, "grant-1", TierId::Basic);
     let check = gate.check(&record).expect("the record belongs to this region");
-    // The view's mode, not the check alone, decides: a disabled release advertises nothing.
-    let view = config.view(&PriceTable::committed()).expect("the committed table");
-    assert!(!view.mode.is_enabled());
-    assert!(!check.price.is_committed() || !check.entitlements.is_committed() || !view.mode.is_enabled());
+    // The gate itself withholds under a disabled release: the check is unverified, so nothing
+    // is granted, advertised or charged no matter what else reads the view.
+    assert!(!check.verified, "a disabled release's gate verifies nothing");
+    assert!(!check.price.is_committed());
+    assert!(!check.entitlements.is_committed());
+    // And an order record is not an entitlement: the gate refuses it outright.
+    let order = RegionRecord::new(gate.binding(), RecordKind::Order, "order-1", TierId::Basic);
+    assert!(gate.check(&order).is_err(), "the gate checks entitlements only");
 }
 
 /// Every region config and the committed table serialize to and from JSON unchanged, so a

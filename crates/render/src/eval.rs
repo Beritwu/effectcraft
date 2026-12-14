@@ -140,7 +140,10 @@ impl<'a> EvalCtx<'a> {
     pub fn b(&self, layer: &Layer, g: &PropGroup, m: &str) -> bool {
         self.group_value(layer, g, m).map(|v| v.as_bool()).unwrap_or(false)
     }
-    /// Layer Position, honouring Separate Dimensions (X/Y/Z Position properties).
+    /// Layer Position, honouring Separate Dimensions (X/Y/Z Position properties). With separated
+    /// dimensions each axis reads its own property, so an interval modifier on the combined
+    /// `position` property (which the plan path refuses for separated layers) would not apply
+    /// here; the axes' own modifiers apply through [`Self::value`].
     pub fn position(&self, layer: &Layer, tr: &PropGroup) -> [f64; 3] {
         match tr.get("positionX") {
             Some(px) => [self.value(layer, px).as_f64(), self.f(layer, tr, "positionY", 0.0), self.f(layer, tr, "positionZ", 0.0)],

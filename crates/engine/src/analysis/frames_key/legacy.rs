@@ -12,34 +12,37 @@ use super::fnv;
 /// tried both ways: those releases hashed it, though it isn't part of the footage (#3534). Before
 /// `Footage::placed_page` was added in 0.23, the footage text ended without that field.
 ///
-/// The first entry is the layer's signature text hashed as it is today; each following entry is
-/// the same text with the `Debug` words the interval modifiers added (`modifiers: [], `, and the
-/// `shown_dims`/`static_only` words that came with the era) removed — a saved key predates them,
-/// and a signature is a hash, so its input text cannot be recovered from it.
+/// Every source kind goes through [`signature_variants`]: the first entry is the layer's
+/// signature text hashed as 0.22–0.24 hashed it, the second (when it differs) the same text with
+/// the one `Debug` word the interval-modifier era added (`modifiers: [], `) removed — a saved key
+/// predates that word, and a signature is a hash, so its input text cannot be recovered from it.
 pub(crate) fn signatures(p: &Project, comp: ItemId, layer: &Layer) -> Vec<String> {
     let rate = p.comp(comp).map(|c| c.frame_rate).unwrap_or_default();
-    let mut out: Vec<String> = Vec::new();
-    match &layer.source {
+    let src = match &layer.source {
         LayerSource::Footage { item } | LayerSource::Solid { item } | LayerSource::Comp { item } => match p.item(*item).map(|i| &i.kind) {
             Some(ItemKind::Footage(f)) => {
+                let mut out: Vec<String> = Vec::with_capacity(4);
                 for missing in [false, true] {
                     out.extend(signature_variants(layer, &footage_text(f, missing, true), rate));
                     if matches!(layer.source, LayerSource::Footage { .. }) && !f.placed_page {
                         out.extend(signature_variants(layer, &footage_text(f, missing, false), rate));
                     }
                 }
+                return out;
             }
-            Some(ItemKind::Solid(s)) => out.push(format!("{s:?}")),
-            Some(ItemKind::Comp(c)) => out.push(format!("{}x{}@{:?}/{:?}", c.width, c.height, c.frame_rate, c.duration)),
-            _ => {}
+            Some(ItemKind::Solid(s)) => format!("{s:?}"),
+            Some(ItemKind::Comp(c)) => format!("{}x{}@{:?}/{:?}", c.width, c.height, c.frame_rate, c.duration),
+            _ => String::new(),
         },
-        _ => {}
-    }
-    out
+        _ => String::new(),
+    };
+    signature_variants(layer, &src, rate)
 }
 
-/// The layer's signature text as today's builds hash it, then as a pre-modifier build hashed it:
-/// the `Debug` words the interval-modifier era added to `Property`, `PropGroup` and `Keyframe`.
+/// The layer's signature text as 0.22–0.24 hashed it, then as today's builds would hash it:
+/// the interval-modifier era added the word `modifiers: [], ` to the derived `Debug` text of
+/// every `Property` (an empty list on a project those releases saved). A key saved before that
+/// era matches the stripped text; one saved after matches the text as it is.
 fn signature_variants(layer: &Layer, src: &str, rate: FrameRate) -> Vec<String> {
     let text = format!(
         "{:?}|{src}|{:?}|{:?}|{:?}|{}|{:?}|{:?}",
@@ -51,12 +54,8 @@ fn signature_variants(layer: &Layer, src: &str, rate: FrameRate) -> Vec<String> 
         layer.props.get("timeRemap"),
         rate
     );
-    let mut out = vec![format!("{:016x}", fnv(&text))];
-    // The only word the interval-modifier era added to the derived `Debug` text is
-    // `modifiers: [], ` (an empty list on every property a pre-modifier build saved); the
-    // other flags were already there and are part of the pinned keys.
-    let legacy = text.replace("modifiers: [], ", "");
-    let hex = format!("{:016x}", fnv(&legacy));
+    let mut out = vec![format!("{:016x}", fnv(&legacy_text(&text)))];
+    let hex = format!("{:016x}", fnv(&text));
     if !out.contains(&hex) {
         out.push(hex);
     }

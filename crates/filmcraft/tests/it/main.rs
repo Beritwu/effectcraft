@@ -119,12 +119,18 @@ mod worker_protocol {
     /// A refusal from the worker reaches the coordinator as the typed code it branches on.
     #[test]
     fn worker_refusals_arrive_as_typed_codes() {
-        let mut worker = Worker::new(Confinement::empty(), |_| Ok(json!({"refusal": "UNSUPPORTED_SUB_PLAN", "op": "sub-plan.speed"})));
+        let dir = tempfile::tempdir().unwrap();
+        let confined = Confinement::new(&[dir.path().to_path_buf()], &[dir.path().to_path_buf()]).unwrap();
+        let mut worker = Worker::new(confined, |_| Ok(json!({"refusal": "UNSUPPORTED_SUB_PLAN", "op": "sub-plan.speed"})));
         let err = worker.submit("1", SubPlan::Speed { sequence: 1, clip: 2, speed_percent: 200, reverse: false }).unwrap_err();
         assert_eq!(err.refusal(), Some(&Refusal::UnsupportedSubPlan { op: "sub-plan.speed".into() }), "{err}");
         // An unrecognised reply kind is an error too, never an empty success.
-        let mut worker = Worker::new(Confinement::empty(), |_| Ok(json!({"kind": "nonsense"})));
+        let mut worker = Worker::new(Confinement::new(&[dir.path().to_path_buf()], &[dir.path().to_path_buf()]).unwrap(), |_| Ok(json!({"kind": "nonsense"})));
         let err = worker.submit("2", SubPlan::InspectSequence { sequence: 1 }).unwrap_err();
         assert!(matches!(err, Error::UnknownResponse), "{err}");
+        // With no authorized root at all, no sub-plan runs: the refusal comes before transport.
+        let mut worker = Worker::new(Confinement::empty(), |_| Ok(json!({"kind": "result", "result": {}})));
+        let err = worker.submit("3", SubPlan::InspectSequence { sequence: 1 }).unwrap_err();
+        assert_eq!(err.refusal(), Some(&Refusal::NoAuthorizedRoots), "{err}");
     }
 }

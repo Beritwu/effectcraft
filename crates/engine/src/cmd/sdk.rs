@@ -22,7 +22,13 @@ use crate::{Result, Session, cmd, plan};
 fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     let (target, ops) = plan::parse(p).map_err(|m| bad("sdk.edit", m))?;
     let request = p.get("request").and_then(Value::as_str).map(str::to_owned);
-    let expected = p.get("baseline").and_then(Value::as_u64);
+    // The web boundary sends 64-bit numbers as decimal strings (docs/development/CONTRACTS.md),
+    // so the baseline is read from a number or a string alike; a value that is neither is an
+    // error, never a silently skipped check.
+    let expected = match p.get("baseline") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(u64_p(v).ok_or_else(|| bad("sdk.edit", "`baseline` must be a revision number or decimal string"))?),
+    };
     let before = s.revision;
 
     if let Some(request) = request.as_deref() {
@@ -31,15 +37,21 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad("sdk.edit", format!("request `{request}` was already committed with a different plan; use a new request number")));
             }
             // Same request, same plan: the original receipt, with the current revision and
-            // whether its change is still in effect (an undo makes `applied` false).
-            let mut out = stored.json();
+            // whether its change is still in the project — answered by checking the target
+            // property itself, so an edit of something else changes nothing about the answer.
+            let mut out = stored.receipt.json();
             out["current"] = json!(s.revision);
-            out["applied"] = json!(state_token(s) == stored.state);
+            out["applied"] = json!(plan::still_applies(&s.project, &target, &ops));
             return Ok(out);
         }
         if let Some(expected) = expected
             && expected != before
         {
+            return Err(bad("sdk.edit", format!("baseline {expected} does not match the current revision {before}; re-preview against the current project")));
+        }
+    } else if let Some(expected) = expected {
+        // A baseline without a request number is still a claim about the project; honour it.
+        if expected != before {
             return Err(bad("sdk.edit", format!("baseline {expected} does not match the current revision {before}; re-preview against the current project")));
         }
     }
@@ -53,13 +65,15 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(request) = &request {
         let mut receipt = plan::Receipt::new(request, changed, before, s.revision, &report);
         receipt.fingerprint = plan::fingerprint(&target, &ops);
-        s.sdk_receipts.insert(request.clone(), Stored { receipt, state: state_token(s) });
+        s.sdk_receipts.insert(request.clone(), Stored { receipt });
     }
     Ok(json!({
         "request": request,
         "changed": changed,
         "before": before,
         "after": s.revision,
+        "current": s.revision,
+        "applied": changed,
         "operations": report.operations,
         "changedOperations": report.changed_operations,
         "keysWritten": report.keys_written,
@@ -67,33 +81,27 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// A committed receipt plus what it takes to tell whether its change is still in effect.
+/// A u64 from a JSON number or a decimal string (the web boundary's 64-bit form).
+fn u64_p(v: &Value) -> Option<u64> {
+    match v {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
+}
+
+/// A committed receipt: the retry answers whether the receipt's change is still in the project
+/// with [`plan::still_applies`], which checks the target property itself.
 pub struct Stored {
     /// The committed receipt (its `fingerprint` field carries the plan digest).
     pub receipt: plan::Receipt,
-    /// The project content token the receipt was committed against.
-    pub state: String,
 }
 
 impl Stored {
     /// The receipt in the JSON form commands and adapters return.
-    fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         self.receipt.json()
     }
-}
-
-/// A cheap content token for the current project (revision alone is not enough: an undo returns
-/// to an earlier revision with the same project shape).
-fn state_token(s: &Session) -> String {
-    let empty = effectcraft_project::Layers::default();
-    let layers = s.project.comps().next().map(|(_, c)| &c.layers).unwrap_or(&empty);
-    let text = format!("{layers:?}");
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for b in text.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{:016x}", h)
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -198,7 +206,8 @@ mod tests {
 
     /// S05: the same request number returns the original receipt without applying anything
     /// again, even when the project has moved on; a different plan under the same number is
-    /// refused.
+    /// refused. A real unrelated edit (not just a revision bump) must still report the change
+    /// as applied.
     #[test]
     fn same_request_returns_the_original_receipt() {
         let (mut s, params) = session_with_layer();
@@ -207,12 +216,18 @@ mod tests {
         p["ops"] = json!([{"multiply": {"startFrame": 120, "endFrame": 180, "channels": 3, "factor": 1.2}}]);
         let r = s.execute("sdk.edit", p.clone()).expect("apply");
         assert_eq!(r["changed"], true);
-        // Unrelated edits move the revision; the retry still returns the original receipt.
-        s.bump();
+        assert_eq!(r["applied"], true, "the first commit reports its own change as applied");
+        // An unrelated real edit moves the project on; the retry still returns the original
+        // receipt and still reports the change as in effect.
+        let mut unrelated = p.clone();
+        unrelated.as_object_mut().expect("object").remove("request");
+        unrelated["ops"] = json!([{"writeKeys": {"keys": [{"time": 1000, "value": [100, 100, 100]}]}}]);
+        s.execute("sdk.edit", unrelated).expect("unrelated edit");
         let retry = s.execute("sdk.edit", p.clone()).expect("retry");
         assert_eq!(retry["request"], "req-1");
         assert_eq!(retry["after"], r["after"], "the original receipt, not a new commit");
         assert_eq!(retry["current"], s.revision);
+        assert_eq!(retry["applied"], true, "an unrelated edit does not remove the change");
         // Different plan, same request number: refused.
         let mut other = p;
         other["ops"] = json!([{"multiply": {"startFrame": 0, "endFrame": 10, "channels": 3, "factor": 1.1}}]);
@@ -233,7 +248,8 @@ mod tests {
         assert_eq!(retry["applied"], false, "the undo removed the change; the retry must not redo it");
     }
 
-    /// A wrong baseline is refused before anything is written.
+    /// A wrong baseline is refused before anything is written, as a number or the web boundary's
+    /// decimal string, with or without a request number.
     #[test]
     fn wrong_baseline_is_refused() {
         let (mut s, params) = session_with_layer();
@@ -241,7 +257,16 @@ mod tests {
         p["request"] = json!("req-3");
         p["baseline"] = json!(s.revision + 7);
         p["ops"] = json!([{"multiply": {"startFrame": 0, "endFrame": 10, "channels": 3, "factor": 1.2}}]);
-        let err = s.execute("sdk.edit", p).expect_err("refused");
+        let err = s.execute("sdk.edit", p.clone()).expect_err("refused");
+        assert!(err.to_string().contains("baseline"), "{err}");
+        // The same claim as a decimal string is refused too, not silently skipped.
+        p["baseline"] = json!((s.revision + 7).to_string());
+        let err = s.execute("sdk.edit", p.clone()).expect_err("refused");
+        assert!(err.to_string().contains("baseline"), "{err}");
+        // And without a request number the baseline is still honoured.
+        let mut bare = p;
+        bare.as_object_mut().expect("object").remove("request");
+        let err = s.execute("sdk.edit", bare).expect_err("refused");
         assert!(err.to_string().contains("baseline"), "{err}");
         assert!(s.sdk_receipts.is_empty(), "a refused plan commits no receipt");
     }

@@ -22,12 +22,12 @@ fn orders_of_one_region_are_refused_by_the_other() {
     let overseas = overseas(CommerceMode::Enabled);
     let domestic = domestic(CommerceMode::Enabled);
     let mut ledger = RegionLedger::for_region(domestic.clone());
-    let foreign = RegionRecord::new(&binding_of(&overseas), RecordKind::Order, "order-1");
+    let foreign = RegionRecord::new(&binding_of(&overseas), RecordKind::Order, "order-1", TierId::Pro);
     assert!(matches!(ledger.add(&foreign), Err(CommerceError::RegionMismatch(RegionMismatch::Region { .. }))));
     assert!(ledger.records().is_empty(), "the refused record is not stored");
 
     let mut overseas_ledger = RegionLedger::for_region(overseas);
-    let foreign = RegionRecord::new(&binding_of(&domestic), RecordKind::Order, "order-2");
+    let foreign = RegionRecord::new(&binding_of(&domestic), RecordKind::Order, "order-2", TierId::Pro);
     assert!(matches!(overseas_ledger.add(&foreign), Err(CommerceError::RegionMismatch(RegionMismatch::Region { .. }))));
     assert!(overseas_ledger.records().is_empty());
 }
@@ -40,7 +40,7 @@ fn a_foreign_account_namespace_never_mixes_in() {
     let mut ledger = RegionLedger::for_region(config);
     let binding =
         RegionBinding { region: RegionId::Overseas, namespace: AccountNamespace { prefix: "someone-else".into() }, table: ledger.config().table_version };
-    let record = RegionRecord::new(&binding, RecordKind::Entitlement, "grant-1");
+    let record = RegionRecord::new(&binding, RecordKind::Entitlement, "grant-1", TierId::Basic);
     assert!(matches!(ledger.add(&record), Err(CommerceError::RegionMismatch(RegionMismatch::Namespace))));
     assert!(ledger.records().is_empty());
 }
@@ -52,7 +52,7 @@ fn a_record_of_another_price_table_version_is_refused() {
     let mut config = overseas(CommerceMode::Enabled);
     let mut ledger = RegionLedger::for_region(config.clone());
     let old = RegionBinding { table: PriceTableVersion(0), ..binding_of(&config) };
-    let record = RegionRecord::new(&old, RecordKind::Subscription, "sub-1");
+    let record = RegionRecord::new(&old, RecordKind::Subscription, "sub-1", TierId::Basic);
     assert!(matches!(ledger.add(&record), Err(CommerceError::RegionMismatch(RegionMismatch::TableVersion { .. }))));
 
     // The release moves to a newer table: the old record is still not this release's.
@@ -68,7 +68,7 @@ fn switching_region_configs_does_not_merge_the_old_records() {
     let overseas = overseas(CommerceMode::Enabled);
     let domestic = domestic(CommerceMode::Enabled);
     let mut overseas_ledger = RegionLedger::for_region(overseas.clone());
-    let order = RegionRecord::new(&binding_of(&overseas), RecordKind::Order, "order-overseas-1");
+    let order = RegionRecord::new(&binding_of(&overseas), RecordKind::Order, "order-overseas-1", TierId::Pro);
     overseas_ledger.add(&order).expect("the record is this region's own");
 
     // The release switches to the domestic config; a fresh ledger starts empty.
@@ -93,12 +93,14 @@ fn the_entitlement_gate_refuses_foreign_records() {
 
     let overseas = overseas(CommerceMode::Enabled);
     let gate = EntitlementGate::new(&overseas, PriceTable::committed());
-    let own = RegionRecord::new(gate.binding(), RecordKind::Entitlement, "grant-own");
+    let own = RegionRecord::new(gate.binding(), RecordKind::Entitlement, "grant-own", TierId::Basic);
     let check = gate.check(&own).expect("the record is under this region and table");
     assert!(check.verified, "a record of the region and the table in force verifies");
     assert!(matches!(check.price, Known::Committed(())));
+    assert_eq!(check.tier, TierId::Basic, "the check names the plan it verified");
+    assert!(matches!(check.entitlements, Known::Committed(effectcraft_commerce::price::LocalExportQuota::Unlimited)));
 
     let domestic = domestic(CommerceMode::Enabled);
-    let foreign = RegionRecord::new(&binding_of(&domestic), RecordKind::Entitlement, "grant-foreign");
+    let foreign = RegionRecord::new(&binding_of(&domestic), RecordKind::Entitlement, "grant-foreign", TierId::Basic);
     assert!(matches!(gate.check(&foreign), Err(CommerceError::RegionMismatch(RegionMismatch::Region { .. }))));
 }

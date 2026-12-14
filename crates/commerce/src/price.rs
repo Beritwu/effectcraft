@@ -261,11 +261,15 @@ impl PriceTable {
     /// A table version that is not in this table, or an uncommitted table, yields an
     /// unverified check — an entitlement that is not verified must not be granted, advertised
     /// or charged.
-    pub fn check(&self, version: u32) -> EntitlementCheck {
+    pub fn check(&self, version: u32, tier: TierId) -> EntitlementCheck {
+        let unverified = EntitlementCheck { table: self.version, tier, price: Known::None, entitlements: Known::None, verified: false };
         if !self.is_committed() || self.version.as_u32() != version {
-            return EntitlementCheck { table: self.version, price: Known::None, entitlements: Known::None, verified: false };
+            return unverified;
         }
-        EntitlementCheck { table: self.version, price: Known::Committed(()), entitlements: Known::Committed(()), verified: true }
+        // The tier's own entitlements must exist in this table too: a table that prices a tier
+        // but does not carry its entitlements verifies nothing about it.
+        let Some(ent) = self.entitlements(tier) else { return unverified };
+        EntitlementCheck { table: self.version, tier, price: Known::Committed(()), entitlements: Known::Committed(ent.local_export_quota), verified: true }
     }
 }
 
@@ -285,10 +289,14 @@ pub struct MonthlyFee {
 pub struct EntitlementCheck {
     /// The table version the record was issued under.
     pub table: PriceTableVersion,
+    /// The plan the record names.
+    pub tier: TierId,
     /// Whether the record's plan has a committed price under the table in force.
     pub price: Known<()>,
-    /// Whether the record's entitlements are known under the table in force.
-    pub entitlements: Known<()>,
+    /// The record's entitlements under the table in force: the committed local-export quota when
+    /// verified, nothing otherwise. Cloud values stay candidates inside the table and are never
+    /// presented as granted here.
+    pub entitlements: Known<LocalExportQuota>,
     /// Whether the whole check is verified. Only a verified check may gate anything.
     pub verified: bool,
 }

@@ -186,13 +186,16 @@ impl Confinement {
     }
 
     /// Check one path for reading: it must resolve inside a read root. Relative paths resolve
-    /// against a project directory the caller states; anything else is refused.
+    /// against a project directory the caller states; anything else is refused. A path inside a
+    /// write root is readable too — the write root is delegated read access, so a plan that both
+    /// reads and writes one path (SaveCopy) works when read and write roots are separate
+    /// directories.
     pub fn check_read(&self, path: &Path, base: Option<&Path>) -> std::result::Result<PathBuf, Refusal> {
-        if self.read.is_empty() {
+        if self.read.is_empty() && self.write.is_empty() {
             return Err(Refusal::NoAuthorizedRoots);
         }
         self.resolve(path, base).and_then(|abs| {
-            if self.read.iter().any(|root| is_within(&abs, root)) {
+            if self.read.iter().any(|root| is_within(&abs, root)) || self.write.iter().any(|root| is_within(&abs, root)) {
                 Ok(abs)
             } else {
                 Err(Refusal::OutsideAuthorizedRoots { path: path.to_string_lossy().into_owned() })
@@ -302,8 +305,13 @@ impl Worker {
         Ok(caps)
     }
 
-    /// Send one sub-plan. Paths are checked against the roots **before** the transport runs.
+    /// Send one sub-plan. Paths are checked against the roots **before** the transport runs,
+    /// and so is the authorization itself: with no read or write root configured, no sub-plan
+    /// runs at all (the probe is the one request that answers identity without roots).
     pub fn submit(&mut self, request_id: impl Into<String>, plan: SubPlan) -> std::result::Result<Value, Error> {
+        if self.roots.read.is_empty() && self.roots.write.is_empty() {
+            return Err(Error::Refusal(Refusal::NoAuthorizedRoots));
+        }
         self.roots.check_plan(&plan).map_err(Error::Refusal)?;
         let reply = (self.transport)(Request::SubPlan { request_id: request_id.into(), plan })?;
         Self::decode_reply(reply)
