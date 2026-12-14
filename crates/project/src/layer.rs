@@ -434,19 +434,24 @@ impl Layer {
     }
 
     /// The comp-time spans where `self` draws differently than `o` when the two differ only in
-    /// the keyframes of their properties (a key's value, ease or interpolation moved in the
-    /// Timeline or Graph Editor), anywhere in the property tree: Transform, effects, masks, shape
-    /// contents, text animators, layer styles… Per changed property, from two keys before the
-    /// first changed key to two after the last (auto-Bezier and continuous tangents reach the
+    /// the animation of their properties (a key's value, ease or interpolation moved in the
+    /// Timeline or Graph Editor, or an interval modifier added, changed or removed — D03-03),
+    /// anywhere in the property tree: Transform, effects, masks, shape contents, text animators,
+    /// layer styles… Per changed property: for changed keys, from two keys before the first
+    /// changed key to two after the last (auto-Bezier and continuous tangents reach the
     /// neighbouring segments), to the layer's in or out point past the first or last key (values
-    /// hold there). A keyed value at a time comes from the keys around it, whatever its kind (a
-    /// path, a gradient, Source Text's hold keys, an orientation). `None` for any other
-    /// difference: the tree's structure (a group or effect added, removed or reordered, a
-    /// group's header), a static value, an expression on the layer (it can read the keyed
-    /// property at other times), roving or muted keys, a time remap or a time effect (it reads
-    /// other times), a property read at other times (an effect reading its own parameters
-    /// elsewhen, the Essential Properties, audio something draws, see [`changed_props`]; Position
-    /// under Auto-Orient Along Path; a model's animation clip): those reach the layer's whole span.
+    /// hold there); for changed interval modifiers, the comp-time span of every differing valid
+    /// modifier's half-open `[start, end)` range (its last tick inside is the span's inclusive
+    /// end, so a frame starting at `end` is not invalidated when the shutter is 0), clamped to
+    /// the layer's visible span. A keyed value at a time comes from the keys around it, whatever
+    /// its kind (a path, a gradient, Source Text's hold keys, an orientation). `None` for any
+    /// other difference: the tree's structure (a group or effect added, removed or reordered, a
+    /// group's header), a changed static value (it is read wherever the layer draws), an
+    /// expression on the layer (it can read the keyed property at other times), roving or muted
+    /// keys, a time remap or a time effect (it reads other times), a property read at other times
+    /// (an effect reading its own parameters elsewhen, the Essential Properties, audio something
+    /// draws, see [`changed_props`]; Position under Auto-Orient Along Path; a model's animation
+    /// clip): those reach the layer's whole span.
     pub fn keyframe_spans(&self, o: &Layer, with_markers: bool, heard: bool) -> Option<Vec<(Tick, Tick)>> {
         let reads_time = |l: &Layer| {
             l.props.get("timeRemap").is_some()
@@ -491,32 +496,78 @@ impl Layer {
         let (early, late) = if reversed { (self.out_point, self.in_point) } else { (self.in_point, self.out_point) };
         let mut spans = Vec::new();
         for (p1, p0) in pairs {
-            let bare = |p: &Property| Property { keys: vec![], value: Value::Scalar(0.0), ..p.clone() };
-            // (muted keys are skipped: the keys around an edit that play can be any distance away)
-            if bare(p1) != bare(p0) || p1.keys.is_empty() || p0.keys.is_empty() || p1.keys.iter().chain(&p0.keys).any(|k| k.roving || k.muted) {
+            // (keys, the static value and the interval modifiers are judged separately below: a
+            // property whose only change is a modifier — including one added to a previously
+            // static property — reaches only the modifier's comp-time range, D03-03)
+            let bare = |p: &Property| Property { keys: vec![], value: Value::Scalar(0.0), modifiers: vec![], ..p.clone() };
+            if bare(p1) != bare(p0) {
                 return None;
             }
-            // Keys only one side has as they are (added, removed, edited, moved).
-            let changed: Vec<Tick> =
-                p1.keys.iter().filter(|k| !p0.keys.contains(k)).chain(p0.keys.iter().filter(|k| !p1.keys.contains(k))).map(|k| k.time).collect();
-            let (Some(first), Some(last)) = (changed.iter().min(), changed.iter().max()) else { continue };
-            // Two keys before the first changed one and two after the last, on either side (the
-            // first or last key when there are fewer: values hold beyond it). Past the first or
-            // last key the change reaches the in or out point (`None`).
-            let mut lo = Some(Tick(i64::MAX));
-            let mut hi = Some(Tick(i64::MIN));
-            for keys in [&p1.keys, &p0.keys] {
-                let before = keys.iter().filter(|k| k.time < *first).count();
-                let back = if before == 0 { None } else { keys.get(before.saturating_sub(2)) };
-                lo = lo.zip(back).map(|(a, k)| a.min(k.time));
-                let upto = keys.iter().filter(|k| k.time <= *last).count();
-                let ahead = if upto >= keys.len() { None } else { keys.get(upto.saturating_add(1).min(keys.len().saturating_sub(1))) };
-                hi = hi.zip(ahead).map(|(a, k)| a.max(k.time));
+            // A changed static value is read wherever the layer draws (it is not a comp-time range
+            // like a modifier): the layer's whole span, which the caller widens to `None`.
+            if p1.value != p0.value {
+                return None;
             }
-            let (x, y) = (lo.map_or(early, |t| self.comp_time(t)), hi.map_or(late, |t| self.comp_time(t)));
-            let (x, y) = (x.min(y).max(self.in_point), x.max(y).min(self.out_point));
-            if x <= y {
-                spans.push((x, y));
+            if p1.keys != p0.keys {
+                // (muted keys are skipped: the keys around an edit that play can be any distance away)
+                if p1.keys.is_empty() || p0.keys.is_empty() || p1.keys.iter().chain(&p0.keys).any(|k| k.roving || k.muted) {
+                    return None;
+                }
+                // Keys only one side has as they are (added, removed, edited, moved).
+                let changed: Vec<Tick> =
+                    p1.keys.iter().filter(|k| !p0.keys.contains(k)).chain(p0.keys.iter().filter(|k| !p1.keys.contains(k))).map(|k| k.time).collect();
+                if let (Some(first), Some(last)) = (changed.iter().min(), changed.iter().max()) {
+                    // Two keys before the first changed one and two after the last, on either side (the
+                    // first or last key when there are fewer: values hold beyond it). Past the first or
+                    // last key the change reaches the in or out point (`None`).
+                    let mut lo = Some(Tick(i64::MAX));
+                    let mut hi = Some(Tick(i64::MIN));
+                    for keys in [&p1.keys, &p0.keys] {
+                        let before = keys.iter().filter(|k| k.time < *first).count();
+                        let back = if before == 0 { None } else { keys.get(before.saturating_sub(2)) };
+                        lo = lo.zip(back).map(|(a, k)| a.min(k.time));
+                        let upto = keys.iter().filter(|k| k.time <= *last).count();
+                        let ahead = if upto >= keys.len() { None } else { keys.get(upto.saturating_add(1).min(keys.len().saturating_sub(1))) };
+                        hi = hi.zip(ahead).map(|(a, k)| a.max(k.time));
+                    }
+                    let (x, y) = (lo.map_or(early, |t| self.comp_time(t)), hi.map_or(late, |t| self.comp_time(t)));
+                    let (x, y) = (x.min(y).max(self.in_point), x.max(y).min(self.out_point));
+                    if x <= y {
+                        spans.push((x, y));
+                    }
+                }
+            }
+            if p1.modifiers != p0.modifiers {
+                // The differing middle slice of the two stored lists (the longest common prefix and
+                // suffix are equal on both sides, so they reach no frame the other does not). Every
+                // differing valid modifier (`end > start`) reaches the frames of its half-open
+                // `[start, end)` comp-time range: the span's inclusive end is the last tick inside
+                // it (`end - 1`), so frame `end` itself is not invalidated when the shutter is 0
+                // (`Comp::changed_spans` widens both ends by the comp's shutter margin).
+                let (len1, len2) = (p1.modifiers.len(), p0.modifiers.len());
+                let mut prefix = 0;
+                while prefix < len1.min(len2) && p1.modifiers[prefix] == p0.modifiers[prefix] {
+                    prefix += 1;
+                }
+                let mut suffix = 0;
+                while suffix < (len1 - prefix).min(len2 - prefix) && p1.modifiers[len1 - 1 - suffix] == p0.modifiers[len2 - 1 - suffix] {
+                    suffix += 1;
+                }
+                // (an invalid modifier — an empty or inverted range — changes no value)
+                let mid1 = p1.modifiers[prefix..len1 - suffix].iter();
+                let mid2 = p0.modifiers[prefix..len2 - suffix].iter();
+                // (a reversed layer's comp-time ranges are judged as stored; the min/max ordering
+                // clamps the span into the layer's visible span either way)
+                for m in mid1.chain(mid2) {
+                    if m.end <= m.start {
+                        continue;
+                    }
+                    let (s, e) = (m.start, Tick(m.end.0.saturating_sub(1)));
+                    let (x, y) = (s.min(e).max(self.in_point), s.max(e).min(self.out_point));
+                    if x <= y {
+                        spans.push((x, y));
+                    }
+                }
             }
         }
         Some(spans)

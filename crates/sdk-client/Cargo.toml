@@ -18,5 +18,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 effectcraft-host = { workspace = true }
+effectcraft-media = { workspace = true }
 memory-stats = { workspace = true }
 sha2 = "0.10"

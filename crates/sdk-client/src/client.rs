@@ -10,15 +10,16 @@
 use std::net::{SocketAddr, TcpStream};
 
 use effectcraft_contracts::error::{ErrorCode, SdkError};
-use effectcraft_contracts::ids::{ProjectEpoch, Revision, SessionId};
+use effectcraft_contracts::ids::{ProjectEpoch, RequestId, Revision, SessionId};
 use effectcraft_contracts::ops::{EditPlan, Target};
 use effectcraft_contracts::receipt::EditReceipt;
-use effectcraft_contracts::refs::{CapabilityTable, PlanRef};
-use effectcraft_contracts::time::CompFrame;
+use effectcraft_contracts::refs::{CapabilityTable, PlanRef, SelectionRef};
+use effectcraft_contracts::time::{CompFrame, CompFrameRange};
+use effectcraft_engine::sdk::{EditBaseline, ExportReport, ExportRequest, ReopenReport, SaveReport, SelectionChange, plan_from_selection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::server::RenderedFrame;
+use crate::server::{CachePurgeReport, FrameDiffReport, FrameRegion, LayerCacheStats, RenderedFrame};
 use crate::wire::{ClientMsg, ServerMsg, WIRE_PROTOCOL, WireError, read_frame, write_frame};
 
 /// The client's byte budgets: what it may send and what it will accept back.
@@ -208,6 +209,105 @@ impl ExternalSdkClient {
     pub fn reset(&mut self) -> Result<Revision, WireError> {
         let value = self.call("reset", json!({}))?;
         revision_of(value, "the reset answer")
+    }
+
+    /// Build the one [`EditPlan`] the Viewer numeric bar also builds (D03-02 / A04 parity): the
+    /// same [`SelectionRef`], range, baseline and change through the shared builder
+    /// ([`plan_from_selection`]) — the client completes plan construction locally (Code Mode: the
+    /// runtime only ever receives the plan), and the same inputs build the same plan on both
+    /// paths. The baseline is the connection's: the session and generation of the handshake, the
+    /// revision of the last answer.
+    pub fn selection_plan(
+        &self,
+        selection: &SelectionRef,
+        target: &Target,
+        range: Option<CompFrameRange>,
+        change: &SelectionChange,
+        request_id: RequestId,
+    ) -> Result<EditPlan, WireError> {
+        let baseline = EditBaseline { session: self.session.clone(), epoch: self.epoch, revision: self.revision };
+        plan_from_selection(selection, target, range, change, request_id, &baseline).map_err(WireError::Refused)
+    }
+
+    /// Preview a selection edit (one round trip): the
+    /// [`PlanPreview`](effectcraft_contracts::ops::PlanPreview) and the single-use [`PlanRef`] it
+    /// stores. The committed project is untouched.
+    pub fn preview_selection(
+        &mut self,
+        selection: &SelectionRef,
+        target: &Target,
+        range: Option<CompFrameRange>,
+        change: &SelectionChange,
+        request_id: RequestId,
+    ) -> Result<effectcraft_contracts::ops::PlanPreview, WireError> {
+        let plan = self.selection_plan(selection, target, range, change, request_id)?;
+        self.preview(&plan)
+    }
+
+    /// Apply a previewed selection edit through its single-use reference (one round trip): one
+    /// [`EditReceipt`]. A second commit, a stale baseline or another generation fails with the
+    /// typed [`SdkError`] and publishes nothing.
+    pub fn apply_selection(&mut self, plan_ref: &PlanRef) -> Result<EditReceipt, WireError> {
+        self.commit_preview(plan_ref)
+    }
+
+    /// Save the open project (D03-02 `project.save`, one round trip): the server session's
+    /// confinement decides whether the path may be written; a refusal is the typed
+    /// [`SdkError`] and nothing is written.
+    pub fn save_project(&mut self, path: Option<&str>) -> Result<SaveReport, WireError> {
+        let value = self.call("save_project", json!({"path": path}))?;
+        from_value(value, "a save report")
+    }
+
+    /// Reopen a saved project (D03-02 `project.reopen`, one round trip): the generation advances,
+    /// so every reference of the earlier generation is refused from now on.
+    pub fn reopen_project(&mut self, path: &str) -> Result<ReopenReport, WireError> {
+        let value = self.call("reopen_project", json!({"path": path}))?;
+        from_value(value, "a reopen report")
+    }
+
+    /// Export the composition (D03-02 `project.export`, one round trip): the server session's own
+    /// encoder writes the movie; without one the typed refusal says so, never a fake success.
+    pub fn export_project(&mut self, request: &ExportRequest) -> Result<ExportReport, WireError> {
+        let value = self.call("export_project", json!({"request": request}))?;
+        from_value(value, "an export report")
+    }
+
+    /// Fetch one frame's region (D03-03): cropped ROI bytes (`[x, y, w, h]` in delivered-picture
+    /// coordinates; `None`: the whole frame) instead of the full picture — the compact binary
+    /// feedback of the incremental render path.
+    pub fn fetch_frame_region(&mut self, comp: u64, frame: i64, region: Option<[u32; 4]>, max_side: u32) -> Result<FrameRegion, WireError> {
+        let value = self.call("fetch_frame_region", json!({"comp": comp, "frame": frame, "region": region, "max_side": max_side, "transparent": true}))?;
+        from_value(value, "a frame region")
+    }
+
+    /// Fetch the compact diff report between two frames of one comp (D03-03): changed-pixel
+    /// count, largest channel delta, dirty bounding box, latency and transferred bytes — never
+    /// the full pictures; `diff_image` adds the diff image bytes.
+    pub fn fetch_frame_diff(
+        &mut self,
+        comp: u64,
+        frame_a: i64,
+        frame_b: i64,
+        region: Option<[u32; 4]>,
+        diff_image: bool,
+    ) -> Result<FrameDiffReport, WireError> {
+        let value = self.call("fetch_frame_diff", json!({"comp": comp, "frame_a": frame_a, "frame_b": frame_b, "region": region, "diff_image": diff_image}))?;
+        from_value(value, "a frame diff report")
+    }
+
+    /// The engine layer cache's report (D03-03): the SDK server's frame reuse — entries, bytes,
+    /// hits and misses.
+    pub fn cache_stats(&mut self) -> Result<LayerCacheStats, WireError> {
+        let value = self.call("cache_stats", json!({}))?;
+        from_value(value, "the layer cache stats")
+    }
+
+    /// Clear the engine layer cache and verify the release (D03-03): no entry and no byte
+    /// remains after the purge.
+    pub fn cache_purge(&mut self) -> Result<CachePurgeReport, WireError> {
+        let value = self.call("cache_purge", json!({}))?;
+        from_value(value, "the cache purge report")
     }
 
     fn history_step(&mut self, method: &'static str) -> Result<Revision, WireError> {

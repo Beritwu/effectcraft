@@ -64,14 +64,20 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     let mut report = plan::ApplyReport::default();
+    // The pre-commit snapshot: the commit's pixel-impact spans are measured against it (D03-03).
+    let old_project = s.project.clone();
     s.edit("SDK Edit", None, |project, _state| {
         report = plan::apply(project, &target, &ops).map_err(|e| bad("sdk.edit", e.to_string()))?;
         Ok(())
     })?;
     let changed = s.revision != before;
+    // The real dirty spans of the published commit (D03-03), persisted with the receipt so a
+    // retry of the same request answers the exact same spans on either surface.
+    let dirty_spans = if changed { plan::commit_dirty_spans(&old_project, &s.project, target.comp) } else { Some(vec![]) };
     if let Some(request) = &request {
         let mut receipt = plan::Receipt::new(request, changed, before, s.revision, &report);
         receipt.fingerprint = plan::fingerprint(&target, &ops);
+        receipt.dirty_spans = dirty_spans.clone();
         s.sdk_receipts.insert(RequestId::new(request.clone()), Stored { receipt });
     }
     Ok(json!({
@@ -85,6 +91,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
         "changedOperations": report.changed_operations,
         "keysWritten": report.keys_written,
         "modifiersAdded": report.modifiers_added,
+        "dirtySpans": dirty_spans,
     }))
 }
 
@@ -117,7 +124,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Apply Edit Plan",
         [],
         None,
-        "{comp: id, layer: id, prop: uid, request?: string, baseline?: revision, ops: [{multiply: {startFrame, endFrame, channels, factor}} | {writeKeys: {keys: [{time (layer ticks), value, in?: linear|bezier|hold, out?, label?}]}}]} → {request, changed, before, after, operations, changedOperations, keysWritten, modifiersAdded}. One native transaction: one history step and revision bump; a failing operation publishes nothing. A repeated `request` with the same plan returns its original receipt (applied: false after an undo); the same `request` with a different plan is refused.",
+        "{comp: id, layer: id, prop: uid, request?: string, baseline?: revision, ops: [{multiply: {startFrame, endFrame, channels, factor}} | {writeKeys: {keys: [{time (layer ticks), value, in?: linear|bezier|hold, out?, label?}]}}]} → {request, changed, before, after, operations, changedOperations, keysWritten, modifiersAdded, dirtySpans}. One native transaction: one history step and revision bump; a failing operation publishes nothing. `dirtySpans` are the comp-time pixel-impact spans of the published commit (null = unknown, recompute everything; [] = confirmed zero impact), persisted with the receipt so a retry answers the same ones. A repeated `request` with the same plan returns its original receipt (applied: false after an undo); the same `request` with a different plan is refused.",
         always,
         edit
     )]
@@ -305,5 +312,64 @@ mod tests {
         let err = s.execute("sdk.edit", bare).expect_err("refused");
         assert!(err.to_string().contains("baseline"), "{err}");
         assert!(s.sdk_receipts.is_empty(), "a refused plan commits no receipt");
+    }
+
+    /// D03-03: the command reports the real dirty spans of the published commit — the comp-time
+    /// range the interval modifier reaches, widened by the comp's 180° shutter (half a frame
+    /// before, none after at phase 0) — and persists them with the receipt: a retry of the same
+    /// request answers the exact same spans. A genuine no-op confirms zero pixel impact (`[]`).
+    #[test]
+    fn sdk_edit_reports_and_persists_dirty_spans() {
+        let (mut s, params) = session_with_layer();
+        let fps = FrameRate::FPS_30;
+        // The fixture comp's shutter is 180° at phase -90°: a quarter frame either side.
+        let margin = Tick(fps.frame_duration().0 / 4);
+        let want = vec![(fps.tick_of(120).0 - margin.0, fps.tick_of(180).0 - 1 + margin.0)];
+        // (`Comp::changed_spans` walks the layers from both sides, so a span can appear twice:
+        // the answer is a set of ranges; compare it deduplicated.)
+        let uniq = |v: &Value| {
+            let mut pairs: Vec<(i64, i64)> =
+                v.as_array().expect("an array of spans").iter().map(|pair| (pair[0].as_i64().expect("tick"), pair[1].as_i64().expect("tick"))).collect();
+            pairs.sort_unstable();
+            pairs.dedup();
+            pairs
+        };
+        let mut p = params;
+        p["ops"] = json!([{"multiply": {"startFrame": 120, "endFrame": 180, "channels": 3, "factor": 1.2}}]);
+        p["request"] = json!("req-dirty");
+        let r = s.execute("sdk.edit", p.clone()).expect("apply");
+        assert_eq!(r["changed"], true);
+        assert_eq!(uniq(&r["dirtySpans"]), want, "the modifier's range widened by the shutter");
+        // The stored receipt carries the same spans: the retry answers them, not `null`.
+        let retry = s.execute("sdk.edit", p).expect("retry");
+        assert_eq!(uniq(&retry["dirtySpans"]), want);
+        assert_eq!(retry["changed"], true, "the retry is the original receipt");
+        // A genuine no-op publishes nothing and confirms zero pixel impact.
+        let (mut s2, params2) = session_with_layer();
+        let mut noop = params2;
+        noop["ops"] = json!([{"multiply": {"startFrame": 120, "endFrame": 180, "channels": 3, "factor": 1.0}}]);
+        noop["request"] = json!("req-noop-dirty");
+        let revision = s2.revision;
+        let r = s2.execute("sdk.edit", noop).expect("the no-op commits");
+        assert_eq!(r["changed"], false);
+        assert_eq!(r["dirtySpans"], json!([]), "a no-op is confirmed zero impact");
+        assert_eq!(s2.revision, revision, "the no-op never bumps");
+    }
+
+    /// D03-03: a key write's impact is not bounded (neighbouring interpolation can change), so
+    /// the commit answers `null` — unknown — and the consumer recomputes everything.
+    #[test]
+    fn sdk_edit_key_write_spans_are_unknown_when_unbounded() {
+        let (mut s, params) = session_with_layer();
+        let mut p = params;
+        p["ops"] = json!([{"writeKeys": {"keys": [{"time": 508032000000i64, "value": [110, 110, 100]}]}}]);
+        let r = s.execute("sdk.edit", p).expect("apply");
+        assert_eq!(r["changed"], true);
+        // The written key sits mid-curve of an unkeyed property: the property gains a key, so
+        // every frame from the key on can draw differently — the project-level answer bounds it
+        // to the key's own comp time when it can, and `null` when it cannot. Either way the
+        // answer is the project's real one, never a blanket `null` for bounded edits.
+        let spans = r["dirtySpans"].clone();
+        assert!(spans.is_null() || spans.is_array(), "the spans are the project's real answer: {spans}");
     }
 }

@@ -811,3 +811,258 @@ fn interval_modifiers_are_half_open_and_channel_selective() {
     let old: crate::Property = serde_json::from_value(value).expect("old file");
     assert!(old.modifiers.is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// D03-03: interval-modifier spans (a modifier added to a previously static property
+// invalidates only its own comp-time range, not the layer's whole span)
+// ---------------------------------------------------------------------------
+
+/// A one-layer project whose `transform/scale` is static, with the comp at 30 fps over 240
+/// frames and the shutter at 0 (the span tests judge exact tick ranges).
+fn modifier_fixture() -> (Project, crate::ItemId) {
+    let mut p = Project::default();
+    let comp = Comp::new(1920, 1080, FrameRate::FPS_30, FrameRate::FPS_30.tick_of(240));
+    let cid = p.add_item("Main", effectcraft_color::Label::Sandstone, None, ItemKind::Comp(comp.clone().into()));
+    let sid = p.add_item(
+        "Red Solid",
+        effectcraft_color::Label::Red,
+        None,
+        ItemKind::Solid(Solid { color: [1.0, 0.0, 0.0], width: 1920, height: 1080, pixel_aspect: 1.0 }),
+    );
+    let layer = build::layer(&mut p, &comp, "Halo", LayerSource::Solid { item: sid }, (480, 480), None);
+    p.comp_mut(cid).unwrap().layers.push(layer);
+    let c = p.comp_mut(cid).unwrap();
+    c.shutter_angle = 0.0;
+    c.shutter_phase = 0.0;
+    (p, cid)
+}
+
+fn mut_scale_prop(l: &mut crate::Layer) -> &mut crate::Property {
+    l.props.sub_mut("transform").and_then(|g| g.get_mut("scale")).expect("transform/scale")
+}
+
+fn mod_at(start_frame: i64, end_frame: i64, factor: f64) -> crate::IntervalModifier {
+    let fps = FrameRate::FPS_30;
+    crate::IntervalModifier { start: fps.tick_of(start_frame), end: fps.tick_of(end_frame), channels: crate::IntervalModifier::XY, factor }
+}
+
+/// An interval modifier added to a **previously static** property reaches only its own
+/// half-open `[start, end)` comp-time range: the span's inclusive end is the last tick inside
+/// it (`end - 1`), so frame `end` itself is not invalidated when the shutter is 0. Removal
+/// spans the same range; the answer is symmetric.
+#[test]
+fn a_modifier_added_to_a_static_property_spans_only_its_range() {
+    let (p, cid) = modifier_fixture();
+    let old = p.comp(cid).unwrap().layers[0].clone();
+    let mut new = old.clone();
+    mut_scale_prop(&mut new).modifiers.push(mod_at(120, 180, 1.2));
+    let want = vec![(FrameRate::FPS_30.tick_of(120), FrameRate::FPS_30.tick_of(180) - Tick(1))];
+    assert_eq!(new.keyframe_spans(&old, true, false), Some(want.clone()), "the added modifier spans [120, 180)");
+    assert_eq!(old.keyframe_spans(&new, true, false), Some(want.clone()), "removing it spans the same range");
+    // The end tick itself is outside: frame 180's first tick is not in the span.
+    let (s, e) = want[0];
+    assert!(e < FrameRate::FPS_30.tick_of(180), "the span stops before frame 180's tick");
+    assert!(s == FrameRate::FPS_30.tick_of(120));
+}
+
+/// A changed static value is read wherever the layer draws (it is not a comp-time range like a
+/// modifier): the answer widens to `None`, the layer's whole span.
+#[test]
+fn a_changed_static_value_is_unknown() {
+    let (p, cid) = modifier_fixture();
+    let old = p.comp(cid).unwrap().layers[0].clone();
+    let mut new = old.clone();
+    mut_scale_prop(&mut new).value = Value::Vec3([110.0, 110.0, 100.0]);
+    assert_eq!(new.keyframe_spans(&old, true, false), None);
+}
+
+/// A factor change on one of two modifiers spans only the differing middle slice: the common
+/// prefix modifier reaches no frame the other does not.
+#[test]
+fn a_modifier_factor_change_spans_only_the_differing_slice() {
+    let (p, cid) = modifier_fixture();
+    let old = p.comp(cid).unwrap().layers[0].clone();
+    let mut new = old.clone();
+    {
+        let prop = mut_scale_prop(&mut new);
+        prop.modifiers.push(mod_at(0, 60, 1.1));
+        prop.modifiers.push(mod_at(120, 180, 1.2));
+    }
+    let mut changed = new.clone();
+    mut_scale_prop(&mut changed).modifiers[1].factor = 1.5;
+    let want = (FrameRate::FPS_30.tick_of(120), FrameRate::FPS_30.tick_of(180) - Tick(1));
+    let spans = changed.keyframe_spans(&new, true, false).expect("bounded");
+    assert!(!spans.is_empty() && spans.iter().all(|&s| s == want), "only the changed modifier's range: {spans:?}");
+    // An added second modifier spans its own range beside the untouched first one.
+    let mut added = new.clone();
+    mut_scale_prop(&mut added).modifiers.push(mod_at(200, 220, 0.9));
+    assert_eq!(added.keyframe_spans(&new, true, false), Some(vec![(FrameRate::FPS_30.tick_of(200), FrameRate::FPS_30.tick_of(220) - Tick(1))]));
+}
+
+/// An invalid modifier (an empty or inverted range) changes no value: it spans nothing, and a
+/// list differing only by it confirms zero pixel impact.
+#[test]
+fn an_invalid_modifier_spans_nothing() {
+    let (p, cid) = modifier_fixture();
+    let old = p.comp(cid).unwrap().layers[0].clone();
+    let mut new = old.clone();
+    mut_scale_prop(&mut new).modifiers.push(crate::IntervalModifier {
+        start: FrameRate::FPS_30.tick_of(180),
+        end: FrameRate::FPS_30.tick_of(120),
+        channels: crate::IntervalModifier::XY,
+        factor: 1.2,
+    });
+    assert_eq!(new.keyframe_spans(&old, true, false), Some(vec![]), "an inverted range changes nothing");
+}
+
+/// A key edit and a modifier change on the same property contribute their spans beside each
+/// other (keys keep their two-keys-either-side widening; the modifier keeps its own range).
+#[test]
+fn key_and_modifier_changes_contribute_their_spans_together() {
+    let (p, cid) = modifier_fixture();
+    let fps = FrameRate::FPS_30;
+    let old = p.comp(cid).unwrap().layers[0].clone();
+    let mut new = old.clone();
+    {
+        let prop = mut_scale_prop(&mut new);
+        prop.keys =
+            vec![Keyframe::new(fps.tick_of(10), Value::Vec3([100.0, 100.0, 100.0])), Keyframe::new(fps.tick_of(100), Value::Vec3([110.0, 110.0, 100.0]))];
+        prop.modifiers.push(mod_at(120, 180, 1.2));
+    }
+    let mut changed = new.clone();
+    {
+        let prop = mut_scale_prop(&mut changed);
+        prop.keys[1].value = Value::Vec3([120.0, 110.0, 100.0]);
+        prop.modifiers[0].factor = 1.3;
+    }
+    let spans = changed.keyframe_spans(&new, true, false).expect("bounded");
+    // The key edit (the changed key is the last one, so its span reaches the layer's out point
+    // past it) and the modifier change (120..180) both appear, each clamped into the layer span.
+    assert!(spans.iter().any(|&(s, e)| s == fps.tick_of(10) && e == fps.tick_of(240)), "the key span: {spans:?}");
+    assert!(spans.iter().any(|&(s, e)| s == fps.tick_of(120) && e == fps.tick_of(180) - Tick(1)), "the modifier span: {spans:?}");
+}
+
+/// A reversed layer's comp-time modifier ranges are judged as stored, and the span is clamped
+/// into the layer's visible span with the min/max ordering (never inverted).
+#[test]
+fn a_reversed_layer_clamps_modifier_spans_into_its_visible_span() {
+    let (p, cid) = modifier_fixture();
+    let fps = FrameRate::FPS_30;
+    let old = p.comp(cid).unwrap().layers[0].clone();
+    let mut new = old.clone();
+    new.stretch = -100.0;
+    new.start_time = fps.tick_of(30);
+    new.in_point = fps.tick_of(30);
+    new.out_point = fps.tick_of(210);
+    mut_scale_prop(&mut new).modifiers.push(mod_at(120, 180, 1.2));
+    let old_rev = {
+        let mut o = old.clone();
+        o.stretch = -100.0;
+        o.start_time = fps.tick_of(30);
+        o.in_point = fps.tick_of(30);
+        o.out_point = fps.tick_of(210);
+        o
+    };
+    let spans = new.keyframe_spans(&old_rev, true, false).expect("bounded");
+    assert_eq!(spans, vec![(fps.tick_of(120), fps.tick_of(180) - Tick(1))], "the stored comp-time range, clamped: {spans:?}");
+    // A range reaching past the layer's out point is clamped to it (and stays ordered).
+    let mut beyond = new.clone();
+    mut_scale_prop(&mut beyond).modifiers[0] = mod_at(180, 260, 1.2);
+    let spans = beyond.keyframe_spans(&old_rev, true, false).expect("bounded");
+    assert_eq!(spans, vec![(fps.tick_of(180), fps.tick_of(210))], "clamped to the visible span: {spans:?}");
+    for &(s, e) in &spans {
+        assert!(s <= e, "the span stays ordered: ({}, {})", s.0, e.0);
+    }
+}
+
+/// The comp-level path (`Comp::changed_spans`, as `Project::dirty_spans` drives it): a modifier
+/// added to a static property narrows the comp's dirty spans to the modifier's range widened by
+/// the shutter — exact at shutter 0, one half frame wider before at the default 180 — and the
+/// frame at the range's end is not among them.
+#[test]
+fn comp_changed_spans_narrow_a_modifier_edit_and_widen_by_the_shutter() {
+    let (p, cid) = modifier_fixture();
+    let fps = FrameRate::FPS_30;
+    let old_layer = p.comp(cid).unwrap().layers[0].clone();
+    let mut new_layer = old_layer.clone();
+    mut_scale_prop(&mut new_layer).modifiers.push(mod_at(120, 180, 1.2));
+    let heard = |_id| false;
+    // (`changed_spans` walks the layers from both sides, so a span can appear twice: the answer
+    // is a set of ranges; compare it deduplicated.)
+    let uniq = |mut v: Vec<(Tick, Tick)>| {
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    // Shutter 0: the exact half-open range as an inclusive tick span.
+    let spans = {
+        let mut c = p.comp(cid).unwrap().clone();
+        c.layers = vec![new_layer.clone()].into();
+        let mut o = c.clone();
+        o.layers = vec![old_layer.clone()].into();
+        c.changed_spans(&o, true, &heard, false, &[]).expect("bounded")
+    };
+    assert_eq!(uniq(spans.clone()), vec![(fps.tick_of(120), fps.tick_of(180) - Tick(1))], "{spans:?}");
+    // Shutter 180 (phase 0): the span reaches half a frame earlier (motion blur samples before).
+    let spans = {
+        let mut c = p.comp(cid).unwrap().clone();
+        c.shutter_angle = 180.0;
+        c.layers = vec![new_layer.clone()].into();
+        let mut o = c.clone();
+        o.shutter_angle = 180.0;
+        o.layers = vec![old_layer.clone()].into();
+        c.changed_spans(&o, true, &heard, false, &[]).expect("bounded")
+    };
+    let half = Tick(fps.frame_duration().0 / 2);
+    assert_eq!(uniq(spans.clone()), vec![(fps.tick_of(120) - half, fps.tick_of(180) - Tick(1))], "{spans:?}");
+    // The project-level answer agrees (heard unions both states; nothing changed outside).
+    let mut q = p.clone();
+    *q.comp_mut(cid).unwrap().layer_mut(old_layer.id).unwrap() = new_layer;
+    let spans = q.dirty_spans(&p, cid, &q.heard_layers().union(&p.heard_layers()), false).expect("bounded");
+    assert_eq!(uniq(spans.clone()), vec![(fps.tick_of(120), fps.tick_of(180) - Tick(1))], "{spans:?}");
+}
+
+/// A shared source item edited underneath unchanged layers (D03-03 case 7): two layers draw one
+/// solid whose colour changed — no layer span bounds the impact, so the answer is `None`
+/// (unknown): every consumer recomputes everything. A project setting change reaches the same
+/// pixels the same way. With the item and the settings untouched and the comp's layers identical,
+/// the answer stays the confirmed-zero `Some([])`.
+#[test]
+fn a_changed_shared_source_item_widens_the_impact_to_unknown() {
+    let (mut p, cid) = modifier_fixture();
+    // A second layer drawing the very same solid item.
+    let twin = {
+        let comp = p.comp(cid).unwrap().clone();
+        let mut twin = comp.layers[0].clone();
+        twin.id = crate::LayerId(p.next_id);
+        twin.name = "Twin".into();
+        p.next_id += 1;
+        twin
+    };
+    let solid = p.comp(cid).unwrap().layers[0].source.item().expect("the solid item");
+    p.comp_mut(cid).unwrap().layers.push(twin);
+    let old = p.clone();
+
+    // The shared item's colour changes: both layers' pixels change everywhere they draw.
+    {
+        let item = p.items.get_mut(&solid).expect("the item");
+        if let crate::ItemKind::Solid(s) = &mut item.kind {
+            s.color = [0.0, 0.0, 1.0];
+        } else {
+            panic!("the fixture draws a solid");
+        }
+    }
+    let heard = p.heard_layers().union(&old.heard_layers());
+    assert_eq!(p.dirty_spans(&old, cid, &heard, true), None, "a shared source edit is unbounded");
+
+    // A project setting change reaches the same pixels the same way.
+    let mut q = old.clone();
+    q.settings.output_space = Some(effectcraft_color::ColorSpace::Srgb);
+    assert_eq!(q.dirty_spans(&old, cid, &q.heard_layers().union(&old.heard_layers()), false), None);
+
+    // Untouched sources and settings with identical layers (a fresh clone of the same state):
+    // the confirmed-zero answer, not `None`.
+    let same = old.clone();
+    let spans = same.dirty_spans(&old, cid, &same.heard_layers().union(&old.heard_layers()), false);
+    assert_eq!(spans, Some(vec![]), "an unchanged comp confirms zero impact");
+}

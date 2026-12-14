@@ -1,7 +1,7 @@
 //! Which frames of a comp an edit can change: frame caches keep the others.
 
 use super::comp::Comp;
-use super::item::{Heard, ItemId};
+use super::item::{Heard, ItemId, ItemKind};
 use super::layer::{Layer, LayerSource, reads_other_frames};
 use super::{Arc, GroupKind, Node, Project, Tick};
 
@@ -17,7 +17,9 @@ impl Project {
     /// can't change the picture ([`Project::silent_layers`]) don't count, nor does the audio of
     /// layers no effect draws it from (`heard`, best of both states). Expressions can read
     /// anything, so any change (`outside` these comps too: another comp, an item's name) reaches
-    /// the layers that have one. `None` when the edit can reach any frame.
+    /// the layers that have one. An item the comp draws changed underneath its layers (a shared
+    /// source edited, D03-03) or a project setting change reaches every frame the layers draw and
+    /// no span bounds it: `None`. `None` when the edit can reach any frame.
     pub fn dirty_spans(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool) -> Option<Vec<(Tick, Tick)>> {
         self.dirty_spans_at(old, comp, heard, outside, 0, &mut std::collections::HashMap::new())
     }
@@ -38,6 +40,13 @@ impl Project {
 
     fn comp_dirty_spans(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool, depth: usize, seen: &mut Seen) -> Option<Vec<(Tick, Tick)>> {
         let (new_c, old_c) = (self.comp_arc(comp)?, old.comp_arc(comp)?);
+        // An item the comp draws changed underneath its layers — a shared solid's colour, a
+        // footage item's settings (D03-03 case 7): the layers are the same but their pixels are
+        // not, and no layer span bounds it. The impact is unknown: `None` widens every consumer
+        // to a full recompute. The project settings feed the same pixels.
+        if self.settings != old.settings || draws_changed_source(self, old, &new_c) {
+            return None;
+        }
         // Expressions may read what changed elsewhere, even from comps that didn't change.
         let reads_elsewhere = heard.expressions && outside;
         let quiet = self.silent_layers(comp, &new_c, heard);
@@ -102,6 +111,20 @@ fn shown(l: &Layer, outer: &Comp, n: &Comp, inner: Option<Vec<(Tick, Tick)>>) ->
             (lo <= hi).then(|| (lo - before, hi + after))
         })
         .collect()
+}
+
+/// Whether any layer of `c` draws an item whose content differs between the two project states
+/// (D03-03: a shared footage/solid source edited underneath unchanged layers reaches every frame
+/// the layer draws, and no layer span bounds it). Nested precomps are the walk's business below:
+/// their changed spans map through `shown`, so a `Comp`-kind item never counts here.
+fn draws_changed_source(p: &Project, old: &Project, c: &Comp) -> bool {
+    c.layers.iter().filter_map(|l| l.source.item()).any(|item| {
+        let (Some(now), Some(before)) = (p.item(item), old.item(item)) else { return true };
+        if matches!(now.kind, ItemKind::Comp(_)) {
+            return false;
+        }
+        now != before
+    })
 }
 
 /// Some effect of `l` reads the layer at other times ([`reads_other_frames`]) or picks the layer

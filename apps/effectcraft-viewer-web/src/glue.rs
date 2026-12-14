@@ -12,7 +12,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, Document, HtmlCanvasElement, ImageData};
 
-use crate::viewmodel::{CandidateList, PlaybackBar, PropertyRow, SelectionInfo};
+use crate::viewmodel::{CandidateList, PlaybackBar, PreviewRow, PropertyRow, SelectionInfo, StatusBoard, status_lines};
 
 /// The viewer page's canvas: it blits frames and renders the view model's rows into the DOM.
 #[wasm_bindgen]
@@ -130,6 +130,30 @@ impl Viewer {
             text.push_str(&format!("\n{} {} [{}]{}", r.match_id, r.kind, r.path, w));
         }
         self.set_text(props_id, text.trim_start())
+    }
+
+    /// Render the four independent status slots into a status element (D03-02: "分别显示修改、
+    /// 刷新、保存和导出结果" — edit, refresh, save and export each show their own line; one
+    /// failing never overwrites another's result).
+    pub fn show_edit_status(&self, status_id: &str, board: &StatusBoard) -> Result<(), JsValue> {
+        let mut text = String::new();
+        for line in status_lines(board) {
+            let rev = line.revision.as_deref().map_or(String::new(), |r| format!(" rev {r}"));
+            text.push_str(&format!("\n{}: {}{rev} — {}", line.slot, line.state, line.message));
+        }
+        self.set_text(status_id, text.trim_start())
+    }
+
+    /// Render the shared preview's rows into an element (id `viewer-preview`): the target with
+    /// its unit, the range, the affected ranges, the boundary & in-range diffs (old → new), the
+    /// plan reference and the warnings. No frame pixels — the default preview reply never ships
+    /// a full picture (D03-03).
+    pub fn show_preview(&self, preview_id: &str, rows: &[PreviewRow]) -> Result<(), JsValue> {
+        let mut text = String::new();
+        for r in rows {
+            text.push_str(&format!("\n{}: {}", r.label, r.value));
+        }
+        self.set_text(preview_id, text.trim_start())
     }
 }
 

@@ -20,6 +20,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 effectcraft-viewer = { workspace = true }
 effectcraft-contracts = { workspace = true }
+effectcraft-keyframe = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

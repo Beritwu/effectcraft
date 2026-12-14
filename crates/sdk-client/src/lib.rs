@@ -21,7 +21,10 @@
 //! are the crate's typed surface — `capabilities`, `snapshot_properties` (many targets and frames
 //! in **one** round trip: a per-frame loop never produces hidden calls), `preview`,
 //! `commit_preview`, `apply_plan`, `render_frame`, `undo`, `redo`, `cancel` and (for the benchmark
-//! harness) `reset`. Refusals are the canonical [`effectcraft_contracts::error::SdkError`], whose
+//! harness) `reset`. The D03-03 binary-feedback methods add `fetch_frame_region` (cropped ROI
+//! bytes instead of the full picture), `fetch_frame_diff` (a compact diff report, optionally the
+//! diff image), `cache_stats` and `cache_purge` (the engine layer cache's report and its verified
+//! release). Refusals are the canonical [`effectcraft_contracts::error::SdkError`], whose
 //! `nothing_published` is true for every refusal by construction.
 //!
 //! # Budgets and cancellation (§1: operations, time, memory and return size are limited)
@@ -50,10 +53,14 @@ pub mod wire;
 
 pub use client::{BatchSnapshot, ClientBudgets, Counters, ExternalSdkClient, SnapshotTarget};
 pub use code_mode::{ComposerBudgets, NamedTarget, PlanComposer};
-pub use server::{RenderedFrame, SdkWireServer, ServerStats, WireBudgets};
+pub use server::{CachePurgeReport, FrameDiffReport, FrameRegion, LayerCacheStats, RenderedFrame, SdkWireServer, ServerStats, WireBudgets};
 pub use wire::WireError;
 
 /// The property snapshot type the batch read returns (re-exported for callers that do not name the
 /// engine path): raw keys with metadata, the static value, the expression result or error and the
 /// effective value, in the evaluation order the renderer uses.
 pub type PropertySnapshot = effectcraft_engine::sdk::PropertySnapshot;
+
+/// The typed file-operation types the wire methods answer with (the engine's typed SDK owns the
+/// one implementation both the Viewer's routes and this wire share).
+pub use effectcraft_engine::sdk::{ExportReport, ExportRequest, ReopenReport, SaveReport};
