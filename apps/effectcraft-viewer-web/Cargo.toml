@@ -1,0 +1,39 @@
+[package]
+name = "effectcraft-viewer-web"
+description = "EffectCraft lightweight viewer page (D02): a pure-Rust wasm32 canvas viewer over the loopback session server — playback bar, [start,end) time range, overlap candidate list and on-demand leaf property inspector. No egui/eframe, no handwritten JS/TS (AGENTS.md Rule 11)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The portable view model builds and is unit-tested on every target; the DOM/Canvas glue is
+# wasm32-only. Dependencies mirror `apps/effectcraft-web` exactly (the wasm-bindgen CLI used by the
+# build must match `wasm-bindgen` precisely).
+[dependencies]
+effectcraft-viewer = { workspace = true }
+effectcraft-contracts = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+web-sys = { version = "0.3", features = [
+    "CanvasRenderingContext2d",
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "ImageData",
+    "Node",
+    "Window",
+] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -63,6 +63,10 @@ effectcraft-engine = { path = "crates/engine" }
 effectcraft-host = { path = "crates/host" }
 effectcraft-ui-egui = { path = "crates/ui-egui" }
 effectcraft-automation = { path = "crates/automation" }
+# Lightweight viewer (D02): loopback session server, frame delivery, coordinate mapping, picking
+# and stable selections over the same `Session` the frontends drive. Pure Rust; the browser page is
+# `apps/effectcraft-viewer-web` (wasm32), which reuses this crate's portable view model.
+effectcraft-viewer = { path = "crates/viewer" }
 effectcraft-script = { path = "crates/script" }
 effectcraft-plugin = { path = "crates/plugin" }
 effectcraft-helper-host = { path = "crates/helper-host" }

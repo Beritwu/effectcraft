@@ -80,9 +80,11 @@ const LAYERS: &[(&str, u8)] = &[
     ("host", 4),
     ("ui-egui", 5),
     ("automation", 5),
+    ("viewer", 5),
     ("effectcraft", 6),
     ("cli", 6),
     ("web", 6),
+    ("viewer-web", 6),
 ];
 
 /// Allowed same-layer edges (from, to).
