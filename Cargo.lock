@@ -3113,6 +3113,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "effectcraft-viewer"
+version = "0.26.0"
+dependencies = [
+ "effectcraft-contracts",
+ "effectcraft-engine",
+ "effectcraft-geom",
+ "effectcraft-host",
+ "effectcraft-keyframe",
+ "effectcraft-project",
+ "effectcraft-raster",
+ "effectcraft-render",
+ "effectcraft-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "effectcraft-viewer-web"
+version = "0.26.0"
+dependencies = [
+ "effectcraft-contracts",
+ "effectcraft-viewer",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "effectcraft-web"
 version = "0.26.0"
 dependencies = [

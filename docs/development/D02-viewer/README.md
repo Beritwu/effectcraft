@@ -1,6 +1,6 @@
 # D02 · 观看、定位与精确选取
 
-[开发总索引](../README.md) · [验收索引](../ACCEPTANCE.md) · [Viewer 原文 §2–5](../../agent-viewer.zh-CN.md) · [SDK 原文 §4–5](../../native-sdk.zh-CN.md)
+[开发总索引](../README.md) · [验收索引](../ACCEPTANCE.md) · [验收记录](D02-ACCEPTANCE.md) · [Viewer 原文 §2–5](../../agent-viewer.zh-CN.md) · [SDK 原文 §4–5](../../native-sdk.zh-CN.md)
 
 覆盖 P1 的 M2、M3。输入为 [D01](../D01-native-sdk/README.md) 的原生会话和基线工程，输出为可播放的真实画面及可供 [D03](../D03-precise-editing/README.md) 使用的确认选区。页面只处理显示、输入与标注。独立合成无需 FC、云端、指定模型或宿主插件。
 

@@ -47,7 +47,8 @@ cpal or muda. Everything in L0 to L4, the egui UI and the web app also build for
 | L4 | `host` | A fully wired `Session` (media, expressions, scripting, WebAssembly plug-ins, exporter) for the frontends |
 | L5 | `ui-egui` | The desktop interface: docking, panels, viewer, timeline, graph editor, dialogs, control channel |
 | L5 | `automation` | The MCP server, headless or bridged to the running app |
-| L6 | apps `effectcraft`, `effectcraft-cli`, `effectcraft-web` | Desktop app; command-line tool (render, exec, get/set, MCP); the browser app (wasm32, [web.md](web.md)) |
+| L5 | `viewer` | The lightweight viewer (D02, [development/D02-viewer](development/D02-viewer/README.md)): a loopback `127.0.0.1` session server (`viewer.open`/`frame`/`pick`, `selection.get`/`share`, `state`), real-frame delivery, the viewport↔comp coordinate transform, overlap-aware picking and stable selections over the same `Session`; pure Rust, no egui/eframe, builds for wasm32 |
+| L6 | apps `effectcraft`, `effectcraft-cli`, `effectcraft-web`, `effectcraft-viewer-web` | Desktop app; command-line tool (render, exec, get/set, MCP); the browser app (wasm32, [web.md](web.md)); the lightweight browser viewer page (wasm32, `wasm-bindgen`/`web-sys` canvas over the loopback server, no egui) |
 
 Allowed same-layer edges: `path → keyframe, raster`, `contracts → keyframe`, `text → path`, `pdf → svg, text`, `effects → project, text, path, track`, `track → project` (the tracker options),
 `media / expr / export / gpu → render`, `export → media`, `lottie → format`, `host → engine, script`,
