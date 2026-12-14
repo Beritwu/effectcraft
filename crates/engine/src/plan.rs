@@ -323,51 +323,68 @@ pub fn validate(project: &Project, target: &PlanTarget, ops: &[PlanOp]) -> Resul
         ));
     }
     let frames = frame_count(comp);
-    // What earlier operations of this same plan write, so a later operation is judged against
-    // them too: a preview (`validate` alone) must refuse exactly what the commit (`apply`, which
-    // sees the earlier operations' writes as it goes) refuses.
-    let mut shadow = PlanShadow::default();
+    // What the property already carries plus what earlier operations of this same plan write,
+    // so a later operation is judged against both: a preview (`validate` alone) must refuse
+    // exactly what the commit (`apply`, which sees earlier operations' writes as it goes)
+    // refuses.
+    let mut shadow = PlanShadow::from_property(prop);
     for (i, op) in ops.iter().enumerate() {
         validate_op(comp.frame_rate, frames, prop, op, i)?;
-        // Conflicts with what the property already carries are checked here too, so a preview
-        // (`validate` alone) and a commit (`apply`) refuse the same plan.
-        validate_conflicts(comp.frame_rate, prop, op, i)?;
         shadow.conflicts(comp.frame_rate, op, i)?;
         shadow.record(comp.frame_rate, op);
     }
     Ok(())
 }
 
-/// What the earlier operations of one plan wrote so far, in plan order. A later operation is
-/// judged against this as well as against the property's stored state, so `validate` refuses an
-/// in-plan conflict under the later operation's own overwrite policy exactly when `apply` would
-/// meet it mid-plan (`apply`'s defensive checks mirror this).
-#[derive(Default)]
+/// What the property already carries plus what the earlier operations of one plan wrote, in plan
+/// order. A later operation is judged against this, so `validate` refuses a conflict with stored
+/// state or with an earlier operation under the later operation's own overwrite policy exactly
+/// when `apply` would meet it mid-plan (`apply`'s defensive checks mirror this).
 struct PlanShadow {
-    /// Layer times an earlier operation wrote keys at.
+    /// Layer times a key was written at (stored or by an earlier operation).
     keys: BTreeSet<Tick>,
-    /// `(start, end, channels, factor)` of every earlier operation's modifier. A factor of one
-    /// writes nothing, so it never enters the shadow.
+    /// `(start, end, channels, factor)` of every modifier in effect (stored or written by an
+    /// earlier operation). A factor of one writes nothing, so it never enters the shadow.
     modifiers: Vec<(Tick, Tick, u8, f64)>,
+    /// The property's stored keys and modifiers the shadow was seeded with, so a conflict can
+    /// name its source: stored state reads like `apply`'s own refusal, an in-plan clash like an
+    /// earlier operation's.
+    stored_keys: BTreeSet<Tick>,
+    stored_modifiers: Vec<(Tick, Tick, u8, f64)>,
 }
 
 impl PlanShadow {
+    /// Seed the shadow from the property's stored state.
+    fn from_property(prop: &Property) -> Self {
+        let keys: BTreeSet<Tick> = prop.keys.iter().map(|k| k.time).collect();
+        let modifiers: Vec<(Tick, Tick, u8, f64)> = prop.modifiers.iter().map(|m| (m.start, m.end, m.channels, m.factor)).collect();
+        PlanShadow { keys: keys.clone(), modifiers: modifiers.clone(), stored_keys: keys, stored_modifiers: modifiers }
+    }
+
     /// Note what `op` writes, in plan order.
     fn record(&mut self, frame_rate: FrameRate, op: &PlanOp) {
         match op {
             PlanOp::Multiply { start_frame, end_frame, channels, factor, .. } => {
                 if *factor != 1.0 {
-                    self.modifiers.push((frame_rate.tick_of(*start_frame), frame_rate.tick_of(*end_frame), *channels, *factor));
+                    let start = frame_rate.tick_of(*start_frame);
+                    let end = frame_rate.tick_of(*end_frame);
+                    match self.modifiers.iter().position(|(s, e, c, _)| *s == start && *e == end && *c == *channels) {
+                        // An overwrite of the same range and channels replaces that entry's
+                        // factor in place, mirroring `apply`: the shadow holds exactly the
+                        // modifier in effect afterwards, never both the old and the new one.
+                        Some(at) => self.modifiers[at].3 = *factor,
+                        None => self.modifiers.push((start, end, *channels, *factor)),
+                    }
                 }
             }
             PlanOp::WriteKeys { keys, .. } => self.keys.extend(keys.iter().map(|k| k.time)),
         }
     }
 
-    /// Refuse `op` when, under its own overwrite policy, an earlier operation of the same plan
-    /// already wrote what it would replace: a key at the same layer time, or a different
-    /// modifier on the same range and channels. An identical modifier is not a conflict: apply
-    /// treats it as a no-op, never a second multiplication.
+    /// Refuse `op` when, under its own overwrite policy, the property or an earlier operation of
+    /// the same plan already carries what it would replace: a key at the same layer time, or a
+    /// different modifier on the same range and channels. An identical modifier is not a
+    /// conflict: apply treats it as a no-op, never a second multiplication.
     fn conflicts(&self, frame_rate: FrameRate, op: &PlanOp, i: usize) -> Result<(), PlanError> {
         match op {
             PlanOp::Multiply { start_frame, end_frame, channels, factor, overwrite } => {
@@ -377,11 +394,16 @@ impl PlanShadow {
                 let start = frame_rate.tick_of(*start_frame);
                 let end = frame_rate.tick_of(*end_frame);
                 if self.modifiers.iter().any(|(s, e, c, f)| *s == start && *e == end && *c == *channels && *f != *factor) {
+                    let stored = self.stored_modifiers.iter().any(|(s, e, c, f)| *s == start && *e == end && *c == *channels && *f != *factor);
                     return Err(PlanTarget::invalid(
                         i,
-                        format!(
-                            "an earlier operation in this plan already multiplies the range [{start_frame}, {end_frame}) on channels {channels:#06b} with a different factor; pass overwrite: true to replace it"
-                        ),
+                        if stored {
+                            format!("a different modifier already multiplies this exact range on channels {channels:#06b}; pass overwrite: true to replace it")
+                        } else {
+                            format!(
+                                "an earlier operation in this plan already multiplies the range [{start_frame}, {end_frame}) on channels {channels:#06b} with a different factor; pass overwrite: true to replace it"
+                            )
+                        },
                     ));
                 }
                 Ok(())
@@ -391,45 +413,19 @@ impl PlanShadow {
                     return Ok(());
                 }
                 match keys.iter().find(|k| self.keys.contains(&k.time)) {
-                    Some(k) => Err(PlanTarget::invalid(
-                        i,
-                        format!("an earlier operation in this plan already writes a key at layer time {}; pass overwrite: true to replace it", k.time.0),
-                    )),
+                    Some(k) => {
+                        let stored = self.stored_keys.contains(&k.time);
+                        Err(PlanTarget::invalid(
+                            i,
+                            if stored {
+                                format!("the property already has a key at layer time {}; pass overwrite: true to replace it", k.time.0)
+                            } else {
+                                format!("an earlier operation in this plan already writes a key at layer time {}; pass overwrite: true to replace it", k.time.0)
+                            },
+                        ))
+                    }
                     None => Ok(()),
                 }
-            }
-        }
-    }
-}
-
-/// Whether an operation conflicts with keys or modifiers the property already carries, under the
-/// operation's own overwrite policy. An identical modifier is not a conflict: apply treats it as
-/// a no-op, never a second multiplication.
-fn validate_conflicts(frame_rate: FrameRate, prop: &Property, op: &PlanOp, i: usize) -> Result<(), PlanError> {
-    match op {
-        PlanOp::Multiply { start_frame, end_frame, channels, factor, overwrite } => {
-            if *factor == 1.0 {
-                return Ok(());
-            }
-            let start = frame_rate.tick_of(*start_frame);
-            let end = frame_rate.tick_of(*end_frame);
-            if !*overwrite && prop.modifiers.iter().any(|m| m.start == start && m.end == end && m.channels == *channels && m.factor != *factor) {
-                return Err(PlanTarget::invalid(
-                    i,
-                    format!("a different modifier already multiplies this exact range on channels {channels:#06b}; pass overwrite: true to replace it"),
-                ));
-            }
-            Ok(())
-        }
-        PlanOp::WriteKeys { keys, overwrite } => {
-            if *overwrite {
-                return Ok(());
-            }
-            match keys.iter().find(|k| prop.keys.iter().any(|f| f.time == k.time)) {
-                Some(k) => {
-                    Err(PlanTarget::invalid(i, format!("the property already has a key at layer time {}; pass overwrite: true to replace it", k.time.0)))
-                }
-                None => Ok(()),
             }
         }
     }
@@ -608,9 +604,11 @@ pub fn apply(project: &mut Project, target: &PlanTarget, ops: &[PlanOp]) -> Resu
                         if let Some(interp) = key.out_interp {
                             prop.keys[idx].out_interp = interp;
                         }
-                        if key.label != 0 {
-                            prop.keys[idx].label = key.label;
-                        }
+                    }
+                    // A hold-only property keeps Interp::Hold, but an explicit colour label is
+                    // still honoured on insert and on overwrite: the label is not an easing.
+                    if key.label != 0 {
+                        prop.keys[idx].label = key.label;
                     }
                     changed |= match &replaced {
                         None => true,
@@ -976,5 +974,76 @@ mod tests {
         apply(&mut p, &x_target, std::slice::from_ref(&axis)).expect("the axis edits");
         let prop = p.comp(target.comp).and_then(|c| c.layer(target.layer)).and_then(|l| l.props.find(x_target.property)).expect("prop");
         assert_eq!(prop.keys[0].value, effectcraft_keyframe::Value::Scalar(50.0));
+    }
+
+    /// The shadow tracks the modifier actually in effect: an in-plan `overwrite: true` replaces
+    /// the earlier entry's factor in place, so a later identical non-overwriting multiply is the
+    /// idempotent no-op it is in `apply` — `validate` and `apply` both accept the plan and exactly
+    /// one modifier (the last factor) ends up on the property.
+    #[test]
+    fn in_plan_overwrite_replaces_the_shadowed_factor() {
+        let (mut p, target) = project_with_scale();
+        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 3, factor, overwrite };
+        let plan = [mul(1.2, false), mul(1.5, true), mul(1.5, false)];
+        validate(&p, &target, &plan).expect("the identical trailing multiply is not a conflict");
+        let report = apply(&mut p, &target, &plan).expect("apply accepts what validate accepts");
+        let prop = prop_of(&p, target);
+        assert_eq!(prop.modifiers.len(), 1, "the modifier was replaced, not stacked");
+        assert_eq!(prop.modifiers[0].factor, 1.5, "the last overwrite wins; the trailing op is a no-op");
+        assert_eq!(report.modifiers_added, 2, "the insert and the overwrite each added one");
+    }
+
+    /// A modifier stored on the property enters the shadow: an in-plan `overwrite: true` replaces
+    /// the stored entry, so a later identical non-overwriting multiply passes `validate` (which
+    /// previously compared it against the still-stored factor and refused what `apply` accepts).
+    #[test]
+    fn stored_modifier_is_replaced_in_the_shadow_by_an_overwrite() {
+        let (mut p, target) = project_with_scale();
+        let mul = |factor: f64, overwrite: bool| PlanOp::Multiply { start_frame: 0, end_frame: 10, channels: 3, factor, overwrite };
+        apply(&mut p, &target, std::slice::from_ref(&mul(1.2, false))).expect("seed modifier");
+        let plan = [mul(1.5, true), mul(1.5, false)];
+        validate(&p, &target, &plan).expect("validate sees the overwrite, not the stale stored factor");
+        apply(&mut p, &target, &plan).expect("apply accepts what validate accepts");
+        let prop = prop_of(&p, target);
+        assert_eq!(prop.modifiers.len(), 1, "the modifier was replaced, not stacked");
+        assert_eq!(prop.modifiers[0].factor, 1.5);
+    }
+
+    /// A hold-only property keeps Interp::Hold whatever the operation names, but an explicit
+    /// colour label is written on insert and updated on overwrite; an omitted label (0) keeps the
+    /// replaced key's.
+    #[test]
+    fn hold_only_property_keeps_explicit_labels_and_hold_interp() {
+        let (mut p, target) = project_with_scale();
+        p.comp_mut(target.comp).expect("comp").layer_mut(target.layer).expect("layer").props.find_mut(target.property).expect("prop").hold_only = true;
+        let write = |time: i64, v: f64, label: u8, overwrite: bool| PlanOp::WriteKeys {
+            keys: vec![PlanKey {
+                time: Tick(time),
+                value: serde_json::json!([v, v, 100.0]),
+                in_interp: Some(Interp::Linear),
+                out_interp: Some(Interp::Bezier),
+                label,
+            }],
+            overwrite,
+        };
+        // Insert with an explicit label: the label lands, the easing stays Hold.
+        apply(&mut p, &target, &[write(10, 100.0, 4, false)]).expect("insert");
+        let key = &prop_of(&p, target).keys[0];
+        assert_eq!(key.label, 4, "the explicit label is written on insert");
+        assert_eq!(key.in_interp, Interp::Hold, "hold-only stays Hold despite the named Linear");
+        assert_eq!(key.out_interp, Interp::Hold, "hold-only stays Hold despite the named Bezier");
+        // Overwrite with an explicit label: the label updates, the easing stays Hold.
+        apply(&mut p, &target, &[write(10, 200.0, 6, true)]).expect("overwrite");
+        let key = &prop_of(&p, target).keys[0];
+        assert_eq!(key.label, 6, "the explicit label is updated on overwrite");
+        assert_eq!(key.value, effectcraft_keyframe::Value::Vec3([200.0, 200.0, 100.0]));
+        assert_eq!(key.in_interp, Interp::Hold);
+        assert_eq!(key.out_interp, Interp::Hold);
+        // Overwrite with an omitted label (0): the existing label is preserved.
+        apply(&mut p, &target, &[write(10, 300.0, 0, true)]).expect("overwrite");
+        let key = &prop_of(&p, target).keys[0];
+        assert_eq!(key.label, 6, "an omitted label keeps the replaced key's");
+        assert_eq!(key.in_interp, Interp::Hold);
+        assert_eq!(key.out_interp, Interp::Hold);
     }
 }
