@@ -75,7 +75,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("plugin", 3),
     ("helper-host", 3),
     ("interchange", 3),
-    ("filmcraft", 3),
+    ("filmcraft", 5),
     ("engine", 4),
     ("script", 4),
     ("host", 4),
@@ -113,6 +113,9 @@ const SAME_LAYER: &[(&str, &str)] = &[
     ("script", "engine"),
     ("host", "script"),
     ("cli", "effectcraft"),
+    // D04: the optional FilmCraft integration (L5) drives the shared viewer model (L5) for the
+    // coordinated timeline preview; the edge is one-way — `viewer` never depends on `filmcraft`.
+    ("filmcraft", "viewer"),
 ];
 
 /// Crates that must not appear below L5 (UI toolkits, windowing, OS audio/menus).

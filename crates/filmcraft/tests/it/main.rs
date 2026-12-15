@@ -1,8 +1,20 @@
-//! The crate's integration tests, one binary (`tests/it/main.rs`): the confinement policy and
-//! the capability probe over a JSON transport, and the sample generator against the shipped
-//! vectors. The unit tests in `src/` cover the same surfaces at module level; this binary pins
-//! the behaviour a plausible change could break from outside the crate: the refusal codes the
-//! coordinator branches on, and the resolved sample document's shape.
+//! The crate's integration tests, one binary (`tests/it/main.rs`): the D00-03 confinement policy
+//! and capability probe over a JSON transport, the sample generator against the shipped vectors,
+//! and the D00-04 / D04-01..D04-08 acceptance runs over the **real** confined worker subprocess
+//! and the real EC stack (each node in its own submodule). The unit tests in `src/` cover the
+//! same surfaces at module level; this binary pins the behaviour a plausible change could break
+//! from outside the crate.
+
+mod common;
+mod d00_04;
+mod d04_01;
+mod d04_02;
+mod d04_03;
+mod d04_04;
+mod d04_05;
+mod d04_06;
+mod d04_07;
+mod d04_08;
 
 mod generated_sample {
     use effectcraft_filmcraft::samples;
