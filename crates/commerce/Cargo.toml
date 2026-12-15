@@ -1,6 +1,6 @@
 [package]
 name = "effectcraft-commerce"
-description = "Region-isolated release configuration and the versioned entitlement price table (docs/development/D06-billing, B0). Test fixtures only; no payment logic."
+description = "The client-side commercial bridge (D06-02..07, D07, B0–B4 client adapters): region-isolated release configuration, the versioned entitlement price table, offline Ed25519 license verification, the local export quota ledger and member center, the commerce/cloud HTTP client and the outbound device relay client. L5: no default app or the engine depends on this crate; with CommerceMode::Disabled every upstream path stays 100% functional."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,24 @@ repository.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+ring = "0.17"
+sha2 = "0.10"
+base64 = "0.23"
+# The exact feature set craft-libs' `craft-update` already resolves in Cargo.lock, so no new
+# package enters the lock: default features would add `webpki-roots`, which nothing else pulls.
+ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "_ring", "gzip", "platform-verifier"] }
+effectcraft-contracts = { workspace = true }
+effectcraft-engine = { workspace = true }
+effectcraft-media = { workspace = true }
+
+[dev-dependencies]
+effectcraft-host = { workspace = true }
+effectcraft-viewer = { workspace = true }
+effectcraft-filmcraft = { workspace = true }
+effectcraft-automation = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

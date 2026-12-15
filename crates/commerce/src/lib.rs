@@ -1,10 +1,28 @@
-//! Region-isolated release configuration and a versioned price table for commercial releases (D06-01, B0).
+//! The client-side commercial bridge (D06-02..D06-07, D07-01..D07-04, D08 client adapters; the
+//! B0–B4 client half).
 //!
 //! A commercial release picks a [`RegionConfig`]: its issuing entity, product identifiers, account
 //! namespace, data residency, agreements, vendors, merchant-account reference, currency and
 //! settlement — everything a release differs by. All regions share one core, one project format
-//! and one build process: nothing here changes engine behaviour, and this crate depends on no
-//! engine crate.
+//! and one build process: nothing here changes engine behaviour, and no default app depends on
+//! this crate (`effectcraft`, `effectcraft-cli`, `effectcraft-viewer` and `effectcraft-engine`
+//! never do — B0).
+//!
+//! The modules:
+//! - [`price`] / [`region`]: the versioned entitlement price table and the region-isolated
+//!   release configuration (D06-01), with the engine-facing [`EntitlementGate`].
+//! - [`license`]: offline Ed25519 license verification (D06-04, B1) — the real
+//!   `${payloadB64}.${signatureB64}` tokens, region/entity/device binding, bounded grace,
+//!   clock-rollback detection, revocation, bounded offline Free reservations with idempotent
+//!   reconnect reconciliation, and the preservation rule (expired or downgraded, reading,
+//!   editing, previewing, saving and opening existing exports stay allowed).
+//! - [`ledger`]: the local export quota ledger and [`MemberCenterView`] (D06-05..D06-07, B2) —
+//!   one rule for every commercial exit, atomic reserve before export, verified settle once,
+//!   release on failure, zero-rated preview/master/cloud-download purposes.
+//! - [`api_client`]: the commerce and cloud HTTP client (D06-02..06, D08; B1/B2/B4) against the
+//!   issuing service's exact routes, with the disabled-mode, budget and region-isolation guards.
+//! - [`relay_client`]: the outbound device relay client (D07, B3) with confined task dispatch,
+//!   idempotent dedup, immediate revocation and strictly observational soft thresholds.
 //!
 //! The engine sees only two things from this crate's side of the boundary: a versioned
 //! [`EntitlementCheck`] (which [`TierId`] a record grants, and what is known and unverified about
@@ -36,9 +54,30 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub mod api_client;
+pub mod ledger;
+pub mod license;
 pub mod price;
 pub mod region;
+pub mod relay_client;
 
+pub use api_client::{
+    AccountSummary, ApiError, ApiRequest, ApiResponse, CloudEstimateRequest, CloudEstimateResponse, CloudHeartbeatRequest, CloudHeartbeatResponse,
+    CloudJobSubmitRequest, CloudJobSubmitResponse, CloudSettleRequest, CloudUsageView, CommerceTransport, CreditSummary, DeviceView, DevicesResponse,
+    ExportReleaseResponse, ExportReserveRequest, ExportReserveResponse, ExportSettleResponse, HealthResponse, HttpCommerceClient, HttpCommerceTransport,
+    HttpMethod, IssueLicenseResponse, OrderRow, PublicKeyResponse, RevokeResponse, ServerLedgerCounts, ServerLocalExports, SessionResponse, SessionToken,
+    StorageSignRequest, StorageSignResponse, SubscriptionRow,
+};
+pub use ledger::{
+    DeliveryPurpose, EntitlementPeriod, EntryKind, ExportQuotaGate, LedgerCounts, LedgerError, LocalExportsView, MemberCenterView, OrderSummary,
+    OutputVerifier, ReleaseReason, ReleaseReceipt, ReservationKey, ReservationReceipt, ReservationState, ReservationView, SettleReceipt, SubscriptionSummary,
+    VerifiedOutput,
+};
+pub use license::{
+    ClockRollback, LicenseAssessment, LicenseClock, LicenseError, LicenseExpectations, LicensePayload, LicensePublicKey, LicenseState, LicenseStore,
+    OfflineReservation, OfflineReservationBook, OfflineReservationState, OfflineSettlementReport, PreservedAccess, ReconcileSummary, RevocationList,
+    RevocationReason, verify_license_token,
+};
 pub use price::{
     CloudResources, Currency, EntitlementCheck, Known, LocalExportQuota, MonthlyFee, MonthlyPrice, PriceTable, PriceTableVersion, TierEntitlements, TierId,
     TierPrice,
@@ -47,9 +86,21 @@ pub use region::{
     AccountNamespace, Agreements, CommerceMode, DataResidency, EntitlementGate, EntityKind, IssuingEntity, MerchantAccountRef, ProductIdentity, RecordKind,
     RegionBinding, RegionConfig, RegionId, RegionLedger, RegionMismatch, RegionRecord, Settlement, Vendor,
 };
+pub use relay_client::{
+    ConnectReceipt, HttpRelayTransport, RelayClient, RelayClientConfig, RelayError, RelayTask, RelayTaskDispatcher, RelayTaskReceipt, RelayTransport,
+    SoftThresholdCounters, SoftThresholdStatus, SoftThresholds,
+};
 
 /// The numeric format version of [`ReleaseDocument`].
 pub const DOCUMENT_FORMAT_VERSION: u32 = 1;
+
+/// The current UTC time from the OS clock. The workspace's `chrono` runs without its `clock`
+/// feature, so this is the pure `std` conversion the workspace build exposes; every timestamp,
+/// entitlement period, grace window and clock check in this crate is still a `chrono` value
+/// (AGENTS.md rule 12: no hand-rolled UTC calendar math).
+pub(crate) fn utc_now() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+}
 
 /// Errors this crate reports. Nothing here panics (AGENTS.md rule 13).
 #[derive(Clone, Debug, PartialEq, Eq)]

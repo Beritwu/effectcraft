@@ -2582,8 +2582,22 @@ dependencies = [
 name = "effectcraft-commerce"
 version = "0.26.0"
 dependencies = [
+ "base64",
+ "chrono",
+ "effectcraft-automation",
+ "effectcraft-contracts",
+ "effectcraft-engine",
+ "effectcraft-filmcraft",
+ "effectcraft-host",
+ "effectcraft-media",
+ "effectcraft-viewer",
+ "ring",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
 ]
 
 [[package]]
