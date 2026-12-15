@@ -1,6 +1,6 @@
 [package]
 name = "effectcraft-filmcraft"
-description = "Optional FilmCraft editing baseline (D00-03): confined on-demand FilmCraft worker protocol (typed sub-plans, capability probe, authorized-root confinement) and the sample generator that resolves the A/B/C roles of docs/filmcraft-cases.v1.json to a generated test project's actual IDs. Native only; not in the default app dependency chain"
+description = "Optional FilmCraft editing integration (D00-03, D00-04, D04-01..D04-08): the confined real worker subprocess (typed sub-plans, capability probe, authorized-root confinement, joint revisions, bindings, safety-stop refusals), the length-prefixed JSON IPC client and server, and the sample generator that resolves the A/B/C roles of docs/filmcraft-cases.v1.json to a generated test project's actual IDs. Native only; not in the default app dependency chain"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,10 +9,35 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+# The confined FilmCraft worker subprocess (D00-04). It speaks the length-prefixed JSON
+# protocol of `process.rs` over stdin/stdout and is spawned on demand by the coordinator;
+# the standalone EffectCraft build never starts it and never depends on it.
+[[bin]]
+name = "effectcraft-filmcraft-worker"
+path = "src/bin/worker.rs"
+
 # Native only: the crate is empty on wasm32, so every dependency is native-targeted
 # (keeps `cargo check --target wasm32-unknown-unknown` free of unused-dependency warnings).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 effectcraft-time = { workspace = true }
+effectcraft-contracts = { workspace = true }
+effectcraft-project = { workspace = true }
+effectcraft-keyframe = { workspace = true }
+effectcraft-render = { workspace = true }
+effectcraft-media = { workspace = true }
+effectcraft-export = { workspace = true }
+effectcraft-interchange = { workspace = true }
+effectcraft-engine = { workspace = true }
+effectcraft-host = { workspace = true }
+effectcraft-viewer = { workspace = true }
+effectcraft-raster = { workspace = true }
+filmcraft-project = { workspace = true }
+filmcraft-media = { workspace = true }
+filmcraft-codecs = { workspace = true }
+filmcraft-frame = { workspace = true }
+filmcraft-color = { workspace = true }
+filmcraft-time = { workspace = true }
+image = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -27,3 +27,20 @@
 pub mod probe;
 pub mod samples;
 pub mod worker;
+
+// D00-04 / D04-01..D04-08: the confined real worker subprocess and the coordinator.
+pub mod binding;
+pub mod coord;
+pub mod d04;
+pub mod fcexport;
+pub mod fcstate;
+pub mod fcverify;
+pub mod joint;
+pub mod mapping;
+pub mod master;
+pub mod process;
+pub mod safety;
+pub mod sha256;
+pub mod timeline;
+pub mod wire;
+pub mod worker_main;
