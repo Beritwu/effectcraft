@@ -30,12 +30,15 @@
 //! the local Git/FS index, progressive summary→body retrieval, dependency resolution and version
 //! locking (D05-02, H1); [`crate::evidence`] adds traceable, read-only evidence sampling over a
 //! `Session` borrow with staleness detection (D05-03, H2); [`crate::plan`] adds reviewable typed
-//! `EditPlan` generation with controlled execution, dedup and task records (D05-04, H2). All of
+//! `EditPlan` generation with controlled execution, dedup and task records (D05-04, H2);
+//! [`crate::review`] adds the deterministic review checks over real pixels, audio and structural
+//! diffs, the bounded local rework through the same SDK, the human baseline refresh and the
+//! restart recovery from a persisted review record (D05-05, H3). All of
 //! it stays independent of `crates/automation` and the CLI: zero UI, zero MCP and zero CLI
 //! dependencies.
 //!
-//! Deliberately still out of scope (deferred): review/repair/restart recovery (D05-05) and any
-//! production skill library (`docs/video-harness-skills.zh-CN.md` §6).
+//! Deliberately still out of scope (deferred): any production skill library
+//! (`docs/video-harness-skills.zh-CN.md` §6).
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -48,6 +51,7 @@ pub mod evidence;
 pub mod index;
 pub mod plan;
 pub mod resolve;
+pub mod review;
 pub mod samples;
 pub mod semver;
 pub mod sheet;

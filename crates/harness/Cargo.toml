@@ -1,6 +1,6 @@
 [package]
 name = "effectcraft-harness"
-description = "The video-domain harness library: the SKILL.md format and source-keyed registry, the local Git/FS skill index with progressive loading, dependency resolution and version locking (D05-02), traceable evidence over a read-only Session borrow (D05-03), and reviewable typed SDK plan generation with controlled execution and task records (D05-04)"
+description = "The video-domain harness library: the SKILL.md format and source-keyed registry, the local Git/FS skill index with progressive loading, dependency resolution and version locking (D05-02), traceable evidence over a read-only Session borrow (D05-03), reviewable typed SDK plan generation with controlled execution and task records (D05-04), and the review loop: deterministic checks over real pixels/audio/structural diffs, bounded local rework through the same SDK, human baseline refresh and restart recovery (D05-05)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

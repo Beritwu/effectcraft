@@ -4,11 +4,14 @@ The video-domain harness library: the local `SKILL.md` format and domain metadat
 the local Git/FS skill index with progressive loading, dependency resolution and version locking
 ([D05-01](../docs/development/D05-harness/README.md#d05-01),
 [D05-02](../docs/development/D05-harness/README.md#d05-02)), traceable evidence over a read-only
-`Session` borrow ([D05-03](../docs/development/D05-harness/README.md#d05-03)), and reviewable typed
+`Session` borrow ([D05-03](../docs/development/D05-harness/README.md#d05-03)), reviewable typed
 `EditPlan` generation with controlled execution and task records
-([D05-04](../docs/development/D05-harness/README.md#d05-04)) — nodes H0–H2 of the
-[harness framework](../docs/video-harness-skills.zh-CN.md) §3–§5. Review/repair/restart recovery
-(D05-05) and any production skill library (framework §6) are deferred. The crate sits at layer L5
+([D05-04](../docs/development/D05-harness/README.md#d05-04)), and the review loop — deterministic
+checks over real pixels, audio and structural diffs, pinpointed issues, bounded local rework
+through the same SDK, the human baseline refresh and the restart recovery from a persisted record
+([D05-05](../docs/development/D05-harness/README.md#d05-05)) — nodes H0–H3 of the
+[harness framework](../docs/video-harness-skills.zh-CN.md) §3–§5. Any production skill library
+(framework §6) is deferred. The crate sits at layer L5
 (`docs/architecture.md` §1) and stays independent of `crates/automation` and the CLI: zero UI, zero
 MCP and zero CLI dependencies; it talks to the typed in-process SDK (`effectcraft_engine::Session::sdk`).
 
@@ -16,7 +19,9 @@ Modules: `digest` (a dependency-free SHA-256 for real content digests), `semver`
 for dependency constraints), `index` (the local Git/FS index: summaries with bodies unloaded, Git
 provenance, pinned `git_rev:path` reads), `resolve` (two-stage retrieval, dependency resolution and
 the `SkillLockfile`), `evidence` + `sheet` (read-only evidence sampling and the labeled
-contact sheet), `plan` (typed plan compilation, controlled execution, `TaskRecord`).
+contact sheet), `plan` (typed plan compilation, controlled execution, `TaskRecord`), `review`
+(the six deterministic review checks and their pixel helpers, subjective notes, the bounded
+rework loop, the `ReviewSessionRecord` and the resume path, the B6 `HostReviewMatrix`).
 
 ## The SKILL.md format
 
