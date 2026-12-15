@@ -18,6 +18,7 @@ cpal or muda. Everything in L0 to L4, the egui UI and the web app also build for
 | L0 | `time` | `Tick` (254 016 000 000 per second), rational frame rates incl. NTSC, SMPTE and drop-frame timecode |
 | L0 | `geom` | Vectors, matrices, quaternions, the layer transform (anchor, position, scale, orientation, rotation) |
 | L0 | `color` | sRGB and linear, HSL/HSV, luminance, the 38 blend modes, label colors |
+| L0 | `commerce` | Region-isolated release configuration and the versioned entitlement price table (node D06-01, B0): region records that never mix, committed-vs-candidate prices, and the engine-facing entitlement gate. Test fixtures only; no payment logic |
 | L1 | `raster` | Premultiplied float images, sampling, affine and projective warps, blurs, compositing (parallel with rayon) |
 | L1 | `keyframe` | Animated values, keyframes with temporal ease and spatial Bezier, roving, hold, velocity |
 | L1 | `contracts` | Shared typed contracts between the native SDK, viewer, entry adapters and the FilmCraft coordinator (node D00-02, [development/CONTRACTS.md](development/CONTRACTS.md)): typed references, the four time domains, edit plans, diffs and receipts as plain data |

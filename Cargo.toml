@@ -76,6 +76,9 @@ effectcraft-contracts = { path = "crates/contracts" }
 effectcraft-harness = { path = "crates/harness" }
 # Optional FilmCraft editing baseline (D00-03): nothing in the default app chain depends on it.
 effectcraft-filmcraft = { path = "crates/filmcraft" }
+# Region-isolated release configuration and the versioned entitlement price table (D06-01):
+# nothing in the default app chain depends on it yet.
+effectcraft-commerce = { path = "crates/commerce" }
 
 # foundation
 thiserror = "2"
